@@ -8,4 +8,4 @@
 - 基金前十大重仓穿透（AkShare 公开披露，带本地缓存）。
 - MCP Server（6 个只读工具）+ ms-agent `agent.yaml`，本地 Ollama 可对话。
 - 双端本地 demo：单文件网页模板 + 原生微信小程序工程（`touristappid`）。
-- 合成样例 fixtures、54 个 pytest 用例、GitHub Actions CI。
+- 合成样例 fixtures、54 个 pytest 用例（CI workflow 模板见本地 .github/workflows/ci.yml，需 workflow scope 的 token 添加）。
