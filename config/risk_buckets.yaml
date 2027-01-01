@@ -1,0 +1,61 @@
+# 品类 -> 风险档位（启发式参考，不是渠道官方评级；实际以购买平台披露为准）
+# 匹配按顺序、前缀命中；未命中归入 default_bucket。
+# 说明：混合型-灵活的股债比例差异很大，不做自动映射，需按渠道评级或实际持仓人工确认。
+default_bucket: 未映射
+
+rules:
+  - prefix: "货币型"
+    bucket: R1
+
+  - prefix: "债券型-长债"
+    bucket: R2
+  - prefix: "债券型-中短债"
+    bucket: R2
+  - prefix: "债券型-利率债"
+    bucket: R2
+  - prefix: "债券型-信用债"
+    bucket: R2
+  - prefix: "债券型-混合一级"
+    bucket: R2
+  - prefix: "指数型-固收"
+    bucket: R2
+  - prefix: "QDII-纯债"
+    bucket: R2
+  - prefix: "QDII-混合债"
+    bucket: R2
+  - prefix: "FOF-稳健型"
+    bucket: R2
+
+  - prefix: "债券型-混合二级"
+    bucket: R3
+  - prefix: "混合型-偏债"
+    bucket: R3
+  - prefix: "混合型-平衡"
+    bucket: R3
+  - prefix: "混合型-绝对收益"
+    bucket: R3
+  - prefix: "FOF-均衡型"
+    bucket: R3
+
+  - prefix: "混合型-偏股"
+    bucket: R4
+  - prefix: "股票型"
+    bucket: R4
+  - prefix: "指数型-股票"
+    bucket: R4
+  - prefix: "指数型-海外股票"
+    bucket: R4
+  - prefix: "QDII-普通股票"
+    bucket: R4
+  - prefix: "QDII-混合偏股"
+    bucket: R4
+  - prefix: "QDII-混合灵活"
+    bucket: R4
+  - prefix: "QDII-混合平衡"
+    bucket: R4
+  - prefix: "QDII-FOF"
+    bucket: R4
+  - prefix: "FOF-进取型"
+    bucket: R4
+  - prefix: "Reits"
+    bucket: R4

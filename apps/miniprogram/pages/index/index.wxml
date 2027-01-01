@@ -1,0 +1,179 @@
+<view class="page">
+  <view class="head">
+    <view class="eyebrow">LOCAL RESEARCH DESK · P0</view>
+    <view class="title">个人研究台</view>
+    <view class="sub">{{metaLine}}</view>
+    <view class="badge {{isFixture ? 'badge-warn' : ''}}">{{badgeText}}</view>
+  </view>
+  <view class="notice">{{disclaimer}}</view>
+
+  <view class="hero">
+    <view class="hero-card" wx:for="{{hero}}" wx:key="k">
+      <view class="hero-k">{{item.k}}</view>
+      <view class="hero-v">{{item.v}}</view>
+      <view class="hero-s">{{item.s}}</view>
+    </view>
+  </view>
+
+  <view class="tabs">
+    <view class="tab-btn {{tab == 'overview' ? 'active' : ''}}" data-tab="overview" bindtap="switchTab">体检</view>
+    <view class="tab-btn {{tab == 'candidates' ? 'active' : ''}}" data-tab="candidates" bindtap="switchTab">R2/R3 候选</view>
+    <view class="tab-btn {{tab == 'lookthrough' ? 'active' : ''}}" data-tab="lookthrough" bindtap="switchTab">穿透</view>
+    <view class="tab-btn {{tab == 'sources' ? 'active' : ''}}" data-tab="sources" bindtap="switchTab">口径</view>
+  </view>
+
+  <view wx:if="{{tab == 'overview'}}">
+    <view class="panel">
+      <view class="panel-title">目标档位缺口</view>
+      <view class="hint">黑线 = 目标，蓝条 = 当前；差距超过 2pp 标低配 / 超配。</view>
+      <view class="target-row" wx:for="{{targets}}" wx:key="risk_bucket">
+        <view class="target-top">
+          <view class="target-text"><text class="strong">{{item.risk_bucket}}</text> 当前 {{item.currentText}} / 目标 {{item.targetText}}</view>
+          <view class="tag {{item.statusClass}}">{{item.status}}</view>
+        </view>
+        <view class="target-track">
+          <view class="target-fill" style="width: {{item.currentPct}}%;"></view>
+          <view class="target-mark" style="left: {{item.targetPct}}%;"></view>
+        </view>
+        <view class="gap-text">缺口 {{item.gapText}}pp</view>
+      </view>
+      <view wx:if="{{targets.length == 0}}" class="empty">未配置目标档位。</view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">按渠道</view>
+      <view class="dim-row" wx:for="{{channels}}" wx:key="name">
+        <view class="dim-name">{{item.name}}</view>
+        <view class="dim-track"><view class="dim-fill" style="width: {{item.barWidth}}%;"></view></view>
+        <view class="dim-val">{{item.weightText}}</view>
+      </view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">按品类</view>
+      <view class="dim-row" wx:for="{{types}}" wx:key="name">
+        <view class="dim-name">{{item.name}}</view>
+        <view class="dim-track"><view class="dim-fill" style="width: {{item.barWidth}}%;"></view></view>
+        <view class="dim-val">{{item.weightText}}</view>
+      </view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">按风险档位</view>
+      <view class="dim-row" wx:for="{{buckets}}" wx:key="name">
+        <view class="dim-name">{{item.name}}</view>
+        <view class="dim-track"><view class="dim-fill" style="width: {{item.barWidth}}%;"></view></view>
+        <view class="dim-val">{{item.weightText}}</view>
+      </view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">组合加权区间收益</view>
+      <view class="hint">按当前持仓权重对已知区间收益加权（非实际账户收益）。</view>
+      <view class="ret-grid">
+        <view class="ret-box" wx:for="{{weighted}}" wx:key="label">
+          <view class="ret-l">{{item.label}}</view>
+          <view class="ret-n {{item.cls}}">{{item.valueText}}</view>
+          <view class="ret-c">覆盖 {{item.coverageText}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="panel" wx:if="{{gapCandidates.length > 0}}">
+      <view class="panel-title">缺口补位候选（规则筛选）</view>
+      <view class="hint">仅按设定规则筛选排序，不是投资建议。</view>
+      <view class="gap-block" wx:for="{{gapCandidates}}" wx:key="risk_bucket">
+        <view class="gap-title">{{item.risk_bucket}} 低配 {{item.gapText}}pp</view>
+        <view wx:if="{{item.items.length == 0}}" class="empty">{{item.note || '该档位暂无符合规则的候选。'}}</view>
+        <view class="item-card" wx:for="{{item.items}}" wx:for-item="it" wx:key="product_code">
+          <view class="item-name">{{it.product_name}}</view>
+          <view class="item-meta">{{it.metaLine}}</view>
+          <view class="ret-chips">
+            <view class="chip">1M <text class="{{it.c1}}">{{it.r1}}</text></view>
+            <view class="chip">3M <text class="{{it.c3}}">{{it.r3}}</text></view>
+            <view class="chip">6M <text class="{{it.c6}}">{{it.r6}}</text></view>
+            <view class="chip">12M <text class="{{it.c12}}">{{it.r12}}</text></view>
+          </view>
+          <view class="item-foot">{{it.whereLine}}</view>
+        </view>
+      </view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">持仓与阶段收益</view>
+      <view class="hint">{{holdingsHint}}</view>
+      <view class="holding-card" wx:for="{{holdings}}" wx:key="product_code">
+        <view class="holding-head">
+          <view class="holding-name">{{item.product_name}}</view>
+          <view class="holding-amt">{{item.amountText}}</view>
+        </view>
+        <view class="item-meta">{{item.metaLine}}</view>
+        <view class="ret-chips">
+          <view class="chip">1M <text class="{{item.c1}}">{{item.r1}}</text></view>
+          <view class="chip">3M <text class="{{item.c3}}">{{item.r3}}</text></view>
+          <view class="chip">6M <text class="{{item.c6}}">{{item.r6}}</text></view>
+          <view class="chip">12M <text class="{{item.c12}}">{{item.r12}}</text></view>
+        </view>
+        <view class="item-foot">{{item.channel}} · {{item.purchaseLabel}} · {{item.dataStatusText}}</view>
+      </view>
+      <view class="notes" wx:if="{{notes.length > 0}}">
+        <view class="note-line" wx:for="{{notes}}" wx:key="*this">· {{item}}</view>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{tab == 'candidates'}}">
+    <view class="disc">{{candidateNote}}</view>
+    <view class="board" wx:for="{{candidateBoards}}" wx:key="bucket">
+      <view class="board-title">{{item.title}}</view>
+      <view class="board-count">{{item.eligibleText}}</view>
+      <view class="item-card" wx:for="{{item.items}}" wx:for-item="it" wx:key="product_code">
+        <view class="item-name">{{it.product_name}}</view>
+        <view class="item-meta">{{it.metaLine}}</view>
+        <view class="ret-chips">
+          <view class="chip">1M <text class="{{it.c1}}">{{it.r1}}</text></view>
+          <view class="chip">3M <text class="{{it.c3}}">{{it.r3}}</text></view>
+          <view class="chip">6M <text class="{{it.c6}}">{{it.r6}}</text></view>
+          <view class="chip">12M <text class="{{it.c12}}">{{it.r12}}</text></view>
+        </view>
+        <view class="item-foot">{{it.whereLine}}</view>
+        <view class="item-foot" wx:if="{{it.riskLine}}">{{it.riskLine}}</view>
+        <view class="item-foot">{{it.sourceLine}}</view>
+      </view>
+      <view wx:if="{{item.items.length == 0}}" class="empty">暂无符合规则的候选。</view>
+    </view>
+  </view>
+
+  <view wx:if="{{tab == 'lookthrough'}}">
+    <view class="panel">
+      <view class="panel-title">基金重仓股穿透（估算）</view>
+      <view class="hint">{{lookNote}}</view>
+      <view class="hint" wx:if="{{lookPeriodsText}}">{{lookPeriodsText}}</view>
+      <view class="co-row" wx:for="{{companies}}" wx:key="rank">
+        <view class="co-rank">{{item.rank}}</view>
+        <view class="co-name">{{item.name}}</view>
+        <view class="co-track"><view class="co-fill" style="width: {{item.barWidth}}%;"></view></view>
+        <view class="co-val">{{item.valueText}}</view>
+      </view>
+      <view wx:if="{{companies.length == 0}}" class="empty">暂无穿透数据。</view>
+      <view wx:if="{{skippedText}}" class="empty">{{skippedText}}</view>
+    </view>
+  </view>
+
+  <view wx:if="{{tab == 'sources'}}">
+    <view class="panel">
+      <view class="panel-title">数据来源</view>
+      <view class="src-row" wx:for="{{sources}}" wx:key="name">
+        <view class="src-name">{{item.name}}</view>
+        <view class="src-line">{{item.line}}</view>
+      </view>
+    </view>
+    <view class="panel">
+      <view class="panel-title">口径与边界</view>
+      <view class="hint">本页为本地 Demo：数据由 Python 端计算后写入快照，小程序只读展示；不连接交易或下单。</view>
+      <view class="hint">阶段收益为区间历史收益，不代表未来；R 档位：持仓与银行理财以录入为准，公募基金候选为「品类 → 档位」参考映射，不是渠道官方评级。</view>
+      <view class="hint">银行理财 R2/R3 无公开 API；本工具不抓取支付宝/银行 App，不绕过中国理财网请求签名与验证码，只使用导入 CSV。</view>
+      <view class="hint">仓库 Demo 使用合成样例；真实数据只放本机，不进仓库。</view>
+    </view>
+  </view>
+</view>

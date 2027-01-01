@@ -1,0 +1,26 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Local data: real portfolio, real snapshots, caches, keys — never commit
+local/
+.env
+*.parquet
+.DS_Store
+
+# WeChat devtools local private settings
+project.private.config.json
+
+# Local scratch
+.tmp/
+
+# Local scratch
+.tmp/
+
+# ms-agent runtime state
+.ms_agent/

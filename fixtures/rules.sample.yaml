@@ -1,0 +1,15 @@
+# 目标档位（合计 100%）。P0 默认值，用户可改。
+targets:
+  R1: 0.05
+  R2: 0.65
+  R3: 0.25
+  R4: 0.05
+
+screening:
+  buckets: [R2, R3]
+  per_bucket: 4
+  rank_by: ret_12m
+  require_all_returns: true
+  exclude_purchase_status: ["暂停申购", "封闭", "限大额"]
+  include_funds: true
+  include_wealth: true
