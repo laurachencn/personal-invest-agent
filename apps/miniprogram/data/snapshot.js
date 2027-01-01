@@ -2,7 +2,7 @@
 module.exports = {
   "schema_version": "0.1",
   "meta": {
-    "generated_at": "2027-01-01T15:00:19+08:00",
+    "generated_at": "2027-01-01T15:50:16+08:00",
     "as_of": "2026-12-31",
     "currency": "CNY",
     "mode": "fixture",

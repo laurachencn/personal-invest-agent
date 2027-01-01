@@ -10,7 +10,12 @@ from pathlib import Path
 from .config import data_home, repo_root
 from .data.funds import fetch_funds, load_funds
 from .data.lookthrough import fetch_lookthrough
+from .data.wealth import load_wealth
+from .data import xingyin
 from .core.portfolio import load_holdings
+from .core.advisor import advise_with_enrichment, default_rules
+from .core.resolver import is_confident, parse_intake, resolve_from_text, resolve_product
+from .ocr import OCRUnavailable, ocr_image
 from .render import render_mp_data, render_web
 from .snapshot import build_snapshot, load_snapshot, write_snapshot
 
@@ -137,6 +142,131 @@ def cmd_xray(args) -> int:
     return 0
 
 
+def cmd_refresh_wealth(args) -> int:
+    if args.source != "xingyin":
+        print(f"unsupported source: {args.source}", file=sys.stderr)
+        return 2
+    df, meta = xingyin.fetch_xingyin_wealth(
+        args.data_dir,
+        risk_levels=tuple(args.risk or ("R2", "R3")),
+        enrich_per_bucket=args.enrich,
+        progress=print,
+    )
+    print(f"已保存 {meta['rows']} 只银行理财 -> {data_home(args.data_dir) / 'wealth_xingyin.csv'}")
+    print(f"按档位: {meta['by_risk']} | 已补全详情: {meta['enriched_rows']} | as_of={meta['as_of']}")
+    print("说明：公开页面低频读取，仅个人研究；收益为区间涨跌幅(%)，非年化；不构成投资建议。")
+    return 0
+
+
+def _load_advice_products(args):
+    if args.wealth:
+        return load_wealth(args.wealth), Path(args.wealth)
+    xp = data_home(args.data_dir) / "wealth_xingyin.csv"
+    if xp.exists():
+        return load_wealth(xp), xp
+    sample = FIX / "wealth_products.sample.csv"
+    return load_wealth(sample), sample
+
+
+def _print_advice(res: dict) -> None:
+    p = res["product"]
+    ps = res["peer_stats"]
+    print(f"\n产品: {p['product_name']} ({p['product_code']}) | {p['risk_level']} | {p['product_type']} | 期限 {p.get('term') or '--'} | 持有 {res['held_days']} 天")
+    print(f"动作建议: {res['action_label']}  [{res['action']}]  (as_of {res['as_of']})")
+    for r in res["reasons"]:
+        print(f"  - {r}")
+    if ps.get("percentile") is not None:
+        print(f"同类同期限对比: 样本 {ps['peer_count']} 只 | {ps['percentile_metric']} 分位 {ps['percentile']}% | 中位数 {ps['peer_median']}%")
+    elif ps.get("percentile_metric"):
+        print(f"同类同期限对比: 样本 {ps['peer_count']} 只 | 分位数据不足")
+    cur = " ".join(f"{k.upper().replace('RET_', '')}={'--' if p.get(k) is None else format(p[k], '.2f') + '%'}" for k in ("ret_1m", "ret_3m", "ret_6m", "ret_12m"))
+    print(f"当前产品区间收益: {cur}")
+    alts = res.get("alternatives") or []
+    if alts:
+        print(f"同组优选替代（{ps['switch_metric']} 高于当前 >= 阈值，开放申购/募集期；仅供研究，非买入指令）:")
+        for i, a in enumerate(alts, 1):
+            rets = " ".join(f"{k.upper().replace('RET_', '')}={'--' if a.get(k) is None else format(a[k], '.2f') + '%'}" for k in ("ret_1m", "ret_3m", "ret_6m", "ret_12m"))
+            fees = []
+            for fk, fl in (("management_fee", "管理"), ("sales_fee", "销售"), ("redemption_fee", "赎回")):
+                if a.get(fk) is not None:
+                    fees.append(f"{fl}{a[fk]}%")
+            print(f"  {i}. {a['short_name'] or a['product_name']} ({a['product_code']}) | {a['risk_level']} | {a['tenor_group']} | {rets} | {a['purchase_status']} | {' '.join(fees)}")
+            print(f"     {a['product_name']} | 来源: {a['source']} | {a['source_url']}")
+    for n in res.get("notes", []):
+        print(f"  提示: {n}")
+    print(f"声明: {res['disclaimer']}\n")
+
+
+def cmd_advise(args) -> int:
+    ddir = data_home(args.data_dir)
+    try:
+        products, src_path = _load_advice_products(args)
+    except Exception as exc:  # noqa: BLE001
+        print(f"加载产品池失败: {exc}", file=sys.stderr)
+        return 2
+
+    text = args.text or ""
+    intake = {"held_days": None, "amount_cny": None, "code_hint": None}
+    if args.image:
+        try:
+            text = ocr_image(args.image)
+        except (OCRUnavailable, FileNotFoundError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        print("OCR 识别文本:\n" + "\n".join("  " + ln for ln in text.splitlines()))
+        intake = parse_intake(text)
+
+    hits: list[dict] = []
+    if args.code:
+        hits = resolve_product(args.code, products, top_k=5)
+    else:
+        query_text = args.name or text
+        if not query_text:
+            print("请提供 --image / --text / --name / --code 之一", file=sys.stderr)
+            return 2
+        hits = resolve_from_text(query_text, products, top_k=5)
+
+    if not hits:
+        print(f"未在 {src_path} 中找到匹配产品；可先用 refresh-wealth 拉取，或换用 --code 指定代码。", file=sys.stderr)
+        return 2
+    if not args.code and not is_confident(hits):
+        print("匹配不够确定，请确认以下候选后用 --code 指定:", file=sys.stderr)
+        for h in hits[:5]:
+            print(f"  - {h['score']:.2f} {h['product_code']} {h['product_name']} [{h['risk_level']}]", file=sys.stderr)
+        return 2
+    best = hits[0]
+    row = dict(best["row"])
+    print(f"匹配产品: {row['product_name']} ({row['product_code']}) score={best['score']:.2f} ({best['match']})")
+
+    held_days = args.held_days if args.held_days is not None else intake.get("held_days")
+    if held_days is None:
+        print("请提供持有天数 --held-days（或截图里包含“已持有 N 天”）。", file=sys.stderr)
+        return 2
+    amount = args.amount if args.amount is not None else intake.get("amount_cny")
+
+    enrich_fn = None
+    if not args.no_fetch:
+        cache = xingyin.load_price_cache(ddir)
+        xingyin_codes = set(products.loc[products["source_url"].astype(str).str.startswith(xingyin.BASE), "product_code"].astype(str)) if "source_url" in products.columns else set()
+
+        def enrich_fn(codes):
+            codes = [c for c in codes if str(c) in xingyin_codes]
+            if not codes:
+                return {}
+            out = xingyin.enrich_codes(codes, cache)
+            xingyin.save_price_cache(cache, ddir)
+            return out
+
+    res = advise_with_enrichment(row, int(held_days), products, default_rules(), enrich_fn=enrich_fn)
+    if amount is not None:
+        res["amount_cny"] = amount
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+    else:
+        _print_advice(res)
+    return 0
+
+
 def cmd_ask(args) -> int:
     root = repo_root()
     env = dict(os.environ)
@@ -188,6 +318,26 @@ def build_parser() -> argparse.ArgumentParser:
     x = sub.add_parser("xray", help="print a readable x-ray summary from snapshot.json")
     x.add_argument("--snapshot", default=str(data_home() / "snapshot.json"))
     x.set_defaults(func=cmd_xray)
+
+    rw = sub.add_parser("refresh-wealth", help="pull public bank wealth products (R2/R3) from a channel; default: Xingyin Wealth public site")
+    rw.add_argument("--source", default="xingyin", choices=["xingyin"])
+    rw.add_argument("--data-dir", default=None)
+    rw.add_argument("--risk", nargs="+", default=None, help="risk levels, default R2 R3")
+    rw.add_argument("--enrich", type=int, default=12, help="per bucket: enrich top N with 1/3/6/12m returns + fees")
+    rw.set_defaults(func=cmd_refresh_wealth)
+
+    ad = sub.add_parser("advise", help="hold / watch / switch-candidate advice for one wealth product (rule-based, deterministic)")
+    ad.add_argument("--code", default=None, help="product code / registration code")
+    ad.add_argument("--name", default=None, help="product name (fuzzy matched)")
+    ad.add_argument("--text", default=None, help="free text, e.g. pasted screenshot text")
+    ad.add_argument("--image", default=None, help="screenshot path; OCR via macOS Vision locally")
+    ad.add_argument("--held-days", type=int, default=None)
+    ad.add_argument("--amount", type=float, default=None)
+    ad.add_argument("--wealth", default=None, help="product CSV; default local/wealth_xingyin.csv or synthetic fixture")
+    ad.add_argument("--data-dir", default=None)
+    ad.add_argument("--no-fetch", action="store_true", help="offline: do not call Xingyin public API for extra returns")
+    ad.add_argument("--json", action="store_true")
+    ad.set_defaults(func=cmd_advise)
 
     a = sub.add_parser("ask", help="ask the local ms-agent (Ollama) using MCP tools over local/snapshot.json")
     a.add_argument("query")

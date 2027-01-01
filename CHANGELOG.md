@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0] - 2027-01-01
+
+### Added
+- 银行理财公开数据适配器：兴银理财官网 R2/R3（5,524 只，其中 R2 5,191 / R3 333），含 1/3/6/12 月区间收益、费率、登记编码、代销渠道、申购状态；`invest-agent refresh-wealth --source xingyin`。
+- 单笔持仓建议引擎：`invest-agent advise`（`--code/--name/--text/--image` + `--held-days`），输出 持有/观察/换仓候选/锁定期/到期再配置/数据不足 + 理由 + 同风险同期限同币种替代品；规则见 `config/action_rules.yaml`。
+- 截图导入：macOS Vision 本地 OCR（`tools/ocr.swift`）→ 产品名折行合并 / 代码优先匹配 / 持有天数与金额抽取 → 建议；附两张合成示意截图。
+- MCP 新工具 `advise_holding(product, held_days, amount_cny?)`；`agent.yaml` 提示词增加单品换仓规则。
+- `docs/02-WEALTH-SOURCES.md`：各渠道银行理财公开数据源实测矩阵（中国理财网 / 兴银理财 / 招行代销 / 中银理财 / 光大理财 / 交银理财 / 微众 / 招银理财 / 第三方商业数据）+ 合规边界。
+- 新增 pytest：`test_advisor.py`、`test_xingyin.py`、`test_mcp.py::test_advise_holding`。
+
+### Notes
+- 中国理财网信息披露平台无公开 API（请求加密 + 文字点选验证码）；招行代销接口有前端签名；均不绕过。
+- 兴银理财公开接口按个人研究低频读取（0.12s 间隔、本地缓存、不转售）。
+
 ## [0.1.0] - 2027-01-01
 
 ### Added

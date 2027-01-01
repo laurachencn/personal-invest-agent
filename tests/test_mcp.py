@@ -92,3 +92,16 @@ def test_get_gaps_main_gap(mcp_env):
     assert out["main_gap"]["status"] == "低配"
     assert out["main_gap"]["gap"] == max(t["gap"] for t in out["targets"] if t["status"] == "低配")
     assert out["as_of"] == "2026-12-31" and out["mode"] == "fixture"
+
+
+def test_advise_holding(mcp_env):
+    out = _load(mcp_env.advise_holding("W_R2_001", 20))
+    assert out["action"] in {"hold", "watch", "switch_candidate", "locked", "maturity_plan", "insufficient_data"}
+    assert out["action_label"]
+    assert out["product"]["product_code"] == "W_R2_001"
+    assert "不构成投资建议" in out["disclaimer"]
+    # 歧义/不存在时要求确认，不编造
+    miss = _load(mcp_env.advise_holding("不存在的产品XYZ", 10))
+    assert "error" in miss or miss.get("need_confirm")
+    bad = _load(mcp_env.advise_holding("W_R2_001", -1))
+    assert "error" in bad

@@ -4,7 +4,11 @@ import json
 
 from mcp.server.mcpserver import MCPServer
 
-from .config import data_home
+from .config import data_home, repo_root
+from .core.advisor import advise_with_enrichment, default_rules
+from .core.resolver import is_confident, resolve_from_text, resolve_product
+from .data import xingyin
+from .data.wealth import load_wealth
 from .snapshot import load_snapshot
 
 server = MCPServer("personal-invest-agent")
@@ -149,6 +153,58 @@ def get_lookthrough() -> str:
     except Exception as e:
         return _dumps({"error": str(e)})
     return _dumps(s.get("lookthrough", {}))
+
+
+@server.tool()
+def advise_holding(product: str, held_days: int, amount_cny: float | None = None, refresh: bool = False) -> str:
+    """Rule-based hold/watch/switch-candidate advice for ONE bank wealth product the user holds.
+
+    product: product code or product name (e.g. 9S65024A or 兴银理财丰利逸动...)
+    held_days: how many days the user has held it
+    Returns action (hold/watch/switch_candidate/locked/maturity_plan/insufficient_data), reasons,
+    peer percentiles and up to 3 same-risk/same-tenor alternatives with 1/3/6/12m returns and fees.
+    This is a rule-based research record, NOT investment advice or a trade instruction.
+    """
+    try:
+        days = int(held_days)
+        if days < 0:
+            raise ValueError("held_days must be >= 0")
+    except Exception:
+        return _dumps({"error": "held_days must be a non-negative integer"})
+    home = data_home()
+    src = home / "wealth_xingyin.csv"
+    if not src.exists():
+        src = repo_root() / "fixtures" / "wealth_products.sample.csv"
+    try:
+        products = load_wealth(src)
+    except Exception as e:  # noqa: BLE001
+        return _dumps({"error": f"cannot load wealth products: {e}"})
+    q = str(product or "").strip()
+    if not q:
+        return _dumps({"error": "empty product"})
+    hits = resolve_product(q, products, top_k=5) or resolve_from_text(q, products, top_k=5)
+    if not hits:
+        return _dumps({"error": "product not found", "hint": "run invest-agent refresh-wealth first, or pass the exact product code"})
+    if not is_confident(hits):
+        return _dumps({"need_confirm": True, "candidates": [{k: h[k] for k in ("product_code", "product_name", "risk_level", "score")} for h in hits]})
+    row = dict(hits[0]["row"])
+    cache = xingyin.load_price_cache(home)
+    xingyin_codes = set(products.loc[products["source_url"].astype(str).str.startswith(xingyin.BASE), "product_code"].astype(str)) if "source_url" in products.columns else set()
+
+    def enrich_fn(codes):
+        codes = [c for c in codes if str(c) in xingyin_codes]
+        if not codes:
+            return {}
+        out = xingyin.enrich_codes(codes, cache)
+        xingyin.save_price_cache(cache, home)
+        return out
+
+    res = advise_with_enrichment(row, days, products, default_rules(), enrich_fn=enrich_fn, shortlist_size=8)
+    if amount_cny is not None:
+        res["amount_cny"] = amount_cny
+    res["matched"] = {"product_code": row["product_code"], "score": hits[0]["score"], "match": hits[0]["match"]}
+    res["data_source"] = str(src.name)
+    return _dumps(res)
 
 
 def main():

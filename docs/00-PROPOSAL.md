@@ -528,3 +528,29 @@ personal-invest-agent/
 - ✅ Ollama 0.40.16 本机已装；llama3.1:8b 单轮约 7s；另有 qwen2.5-coder:7b、deepseek-coder:6.7b、nomic-embed-text。
 - ⚠️ 银行理财 R2/R3 无开放 API、中国理财网有请求签名与验证码（不绕过）→ 用户 CSV 录入。
 - 待做：qwen2.5:7b-instruct 中文效果对比（A/B 同一评测集）；sqlite-vec / bge 模型 / Ragas / DeepEval 许可证（P1 前核对）。
+
+
+---
+
+## 14. v4 增补（2027-01-01 下午）：银行理财数据源与两种 Agent 协作模式
+
+> 详细实测见 `docs/02-WEALTH-SOURCES.md`；代码已落地在 `data/xingyin.py`、`core/resolver.py`、`core/advisor.py`、`ocr.py`。
+
+### 14.1 数据源结论（更正 §13 技术核实项）
+- **中国理财网·理财行业统一信息披露平台**（`xinxipilu.chinawealth.com.cn`，2026-09-01 全面上线）：全市场 51,915 条，字段含风险等级/登记编码/净值/历史业绩；**页面公开但请求加密、连续查询触发文字点选验证码**；直联 API 仅对理财公司/托管机构开放 → 不自动化绕过，仅人工/低频人工协助核对。
+- **兴银理财官网**（`cibwm.com.cn`）：公开 JSON 无登录/签名，R2 5,191 + R3 333，含 1/3/6/12 月区间收益、费率、登记编码、代销渠道 → **已接入**（`refresh-wealth --source xingyin`）。
+- **招商银行代销统一查询**（`finprod.paas.cmbchina.com`）：公开 10,668 条，R1–R5；接口有 appid+timespan+signature → 仅浏览器低频，不伪造签名（下一步可选）。
+- **中银理财**（`bocwm.cn`）：HTML 详情公开，robots 允许 `/html/`、Crawl-delay 2 → 可低频抓详情（列表 JS 渲染，未接入）。
+- **光大理财**（`cebwm.com`）：详情字段最全（1/3/6/12 月年化+区间）但实测返回 412 WAF；**招银理财** 403；**微众** 数据停在 2022-09；均不采用。
+- **支付宝/银行 App**：登录态数据不抓取，仅用户截图/CSV。
+- **第三方**：普益标准/联合智评/贝塔数据 = 付费授权 API，个人 demo 不需要。
+
+### 14.2 两种协作模式
+- **模式 A（Agent 拉货架）**：渠道适配器 → 本地 master（`local/wealth_xingyin.csv`）→ 筛 R2/R3 + 开放申购 + 同币种 → 候选/缺口 → 结合持仓与规则输出。
+- **模式 B（用户给截图）**：本地 OCR → 抽取产品名（多行合并）/代码/持有天数/金额 → 代码或登记编码精确匹配优先、名称模糊兜底、歧义让用户确认 → 补齐阶段收益/费率/锁定期 → 规则引擎给出动作 + 同期限更优候选。
+- **动作口径**：`locked`（最短持有期/封闭期未到）/`maturity_plan`（到期前 90 天）/`watch`（持有 <7 天或落后但无合格替代）/`switch_candidate`（同风险+同期限+同币种，近1年分位 ≤30% 且低于中位 ≥0.30pp，存在近3月高出 ≥0.40pp 的开放申购替代）/`hold`/`insufficient_data`。全部确定性规则，LLM 只转述。
+
+### 14.3 待确认（不阻塞，先按默认）
+1. 阈值是否合适：分位 30%、落后 0.30pp、替代差 0.40pp、最短持有 7 天（`config/action_rules.yaml` 可改）。
+2. 是否把「换仓建议」做进 Web/小程序第 5 个 tab（当前先 CLI + MCP 工具 `advise_holding`；UI 可下一轮加）。
+3. 是否要接招行代销（浏览器低频）与中银理财 `/html/`——两者都不需要绕过，但维护成本高于兴银 JSON。
