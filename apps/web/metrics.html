@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>对话服务 · 观测面板</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--ink:#1f2329;--muted:#8a9099;--line:#e6e9ef;--accent:#1769e0;--accent-soft:#e8f0fd;--ok:#1e9e5a;--ok-soft:#e4f5ec;--bad:#d64545;--bad-soft:#fbe9e9;--warn:#9a6700;--warn-soft:#fff6e0;--radius:16px}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--card:#171b23;--ink:#e8ecf2;--muted:#9aa3af;--line:#262c38;--accent:#6aa5ff;--accent-soft:#1a2740;--ok:#43d69b;--ok-soft:#12301f;--bad:#ff7a7a;--bad-soft:#331b1b;--warn:#f0b45a;--warn-soft:#2a2112}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:22px 18px 48px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.eyebrow{font-size:11px;letter-spacing:.12em;color:var(--muted);font-weight:600}
+h1{font-size:24px;margin:6px 0 6px;letter-spacing:-.01em}
+.sub{font-size:12px;color:var(--muted);line-height:1.6}
+.top a{color:var(--accent);text-decoration:none;font-size:12px;white-space:nowrap;padding-top:6px}
+.badge{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:5px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+.badge .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.badge.stale{background:var(--warn-soft);color:var(--warn)}
+.badge.stale .dot{background:var(--warn)}
+.cards{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:13px 14px 12px;min-width:0}
+.card .k{font-size:11px;color:var(--muted);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .v{font-size:22px;font-weight:650;margin:6px 0 3px;letter-spacing:-.01em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.card .v small{font-size:12px;font-weight:500;color:var(--muted);margin-left:2px}
+.card .s{font-size:11px;color:var(--muted);line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid2{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;margin-top:12px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:15px 16px 14px;min-width:0}
+.panel h2{font-size:13px;margin:0 0 3px;letter-spacing:0}
+.panel .ph{font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5}
+.chart{width:100%;height:150px;display:block}
+.legend{display:flex;gap:14px;font-size:11px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;vertical-align:0}
+.kv{display:flex;flex-direction:column;gap:8px}
+.kv .row{display:flex;align-items:center;gap:8px;font-size:12px}
+.kv .row .name{flex:none;min-width:78px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px}
+.kv .row .bar{flex:1;height:8px;border-radius:99px;background:var(--line);overflow:hidden;min-width:30px}
+.kv .row .bar i{display:block;height:100%;background:var(--bad);border-radius:99px}
+.kv .row .bar.tool i{background:var(--ok)}
+.kv .row .num{flex:none;min-width:112px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:11px;white-space:nowrap}
+.empty{font-size:12px;color:var(--muted);padding:8px 0}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{font-size:11px;padding:4px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+.chip.mutedchip{background:var(--bg);color:var(--muted);border:1px solid var(--line)}
+.tablewrap{overflow-x:auto;margin:0 -4px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{text-align:left;font-size:11px;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:var(--muted)}
+.pill{display:inline-block;font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;white-space:nowrap}
+.pill.done{background:var(--ok-soft);color:var(--ok)}
+.pill.error{background:var(--bad-soft);color:var(--bad)}
+.pill.cancelled{background:var(--warn-soft);color:var(--warn)}
+.pill.tool-ok{background:var(--ok-soft);color:var(--ok);font-weight:500;margin-right:4px}
+.pill.tool-bad{background:var(--bad-soft);color:var(--bad);font-weight:500;margin-right:4px}
+.errbox{font-size:12px;line-height:1.6;color:var(--muted);background:var(--warn-soft);color:var(--warn);border-radius:12px;padding:10px 12px;margin-top:12px;display:none}
+@media (max-width:900px){.cards{grid-template-columns:repeat(3,1fr)}.grid2{grid-template-columns:1fr}}
+@media (max-width:520px){.cards{grid-template-columns:repeat(2,1fr)}h1{font-size:21px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <div class="eyebrow">CHAT SERVICE · OBSERVABILITY</div>
+      <h1>对话服务 · 观测面板</h1>
+      <div class="sub" id="subLine">加载中…</div>
+    </div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px">
+      <span class="badge" id="liveBadge"><i class="dot"></i><span id="liveText">连接中</span></span>
+      <a href="/">← 返回研究台</a>
+    </div>
+  </div>
+
+  <div class="errbox" id="errBox"></div>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h2>最近 30 个时间桶的请求量</h2>
+      <div class="ph" id="timelineHint">每秒刷新；柱高 = 轮次，红色部分 = 失败。</div>
+      <svg class="chart" id="chart" viewBox="0 0 600 150" preserveAspectRatio="none" aria-label="时间线"></svg>
+      <div class="legend"><span><i style="background:var(--accent)"></i>成功/进行中</span><span><i style="background:var(--bad)"></i>失败</span></div>
+    </div>
+    <div class="panel">
+      <h2>错误码分布</h2>
+      <div class="ph">失败轮次的 code（timeout / upstream / empty / busy …）</div>
+      <div class="kv" id="errList"></div>
+      <h2 style="margin-top:16px">模型</h2>
+      <div class="ph">本轮服务进程内实际使用的模型</div>
+      <div class="chips" id="modelChips"></div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <h2>工具调用</h2>
+    <div class="ph" id="toolHint">MCP 只读工具的成功率与平均耗时</div>
+    <div class="kv" id="toolList"></div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <h2>最近轮次</h2>
+    <div class="ph">只记录指标，不保存问题与回答原文。最近 40 轮，新的在上。</div>
+    <div class="tablewrap"><table id="recentTable">
+      <thead><tr><th>时间</th><th>会话</th><th>状态</th><th>耗时</th><th>首字</th><th>工具</th><th>回复字数</th><th>Token</th><th>模型</th></tr></thead>
+      <tbody id="recentBody"></tbody>
+    </table></div>
+    <div class="empty" id="recentEmpty" style="display:none">还没有轮次记录。在小程序或网页「问一问」里提一个问题，这里就会出现一条。</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var REFRESH_MS = 3000;
+  var timer = null;
+  var lastOk = 0;
+
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]; }); }
+  function sec(ms){ if (ms === null || ms === undefined) return '—'; return (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + 's'; }
+  function pct(x){ if (x === null || x === undefined) return '—'; return (x * 100).toFixed(x >= 0.995 ? 0 : 1) + '%'; }
+  function clock(ts){
+    try { var d = new Date(ts); return d.toLocaleTimeString('zh-CN', {hour12:false}); } catch (e) { return String(ts || '').slice(11, 19); }
+  }
+  function shortSid(s){ s = String(s || ''); return s.length > 10 ? s.slice(0, 8) + '…' : s; }
+
+  function cards(sm){
+    var t = sm.turns || {}, lat = sm.latency_ms || {}, ft = sm.first_token_ms || {}, tools = sm.tools || {}, tk = sm.tokens || {};
+    var items = [
+      { k: '对话轮次', v: t.total || 0, s: '成功 ' + (t.done || 0) + ' · 失败 ' + (t.error || 0) + ' · 中断 ' + (t.cancelled || 0) },
+      { k: '成功率', v: pct(t.success_rate), s: '完成 / (完成+失败)' },
+      { k: '延迟 P50', v: sec(lat.p50), s: '最长 ' + sec(lat.max) },
+      { k: '延迟 P95', v: sec(lat.p95), s: 'P90 ' + sec(lat.p90) },
+      { k: '首字延迟 P50', v: sec(ft.p50), s: 'P90 ' + sec(ft.p90) },
+      { k: '工具调用', v: (tools.calls || 0), s: '成功 ' + (tools.ok || 0) + ' · 失败 ' + (tools.fail || 0) + ' · 均 ' + sec(tools.avg_ms) }
+    ];
+    $('cards').innerHTML = items.map(function(it){
+      return '<div class="card"><div class="k">' + esc(it.k) + '</div><div class="v">' + esc(it.v) + '</div><div class="s">' + esc(it.s) + '</div></div>';
+    }).join('');
+  }
+
+  function drawChart(sm){
+    var tl = sm.timeline || [];
+    var svg = $('chart');
+    var W = 600, H = 150, padB = 16, padT = 8, n = Math.max(tl.length, 1);
+    var max = 1;
+    tl.forEach(function(b){ if (b.count > max) max = b.count; });
+    var gap = 3, bw = Math.max(4, (W - gap * (n - 1)) / n);
+    var parts = [];
+    // baseline
+    parts.push('<line x1="0" y1="' + (H - padB) + '" x2="' + W + '" y2="' + (H - padB) + '" stroke="var(--line)" stroke-width="1"/>');
+    tl.forEach(function(b, i){
+      var x = i * (bw + gap);
+      var h = Math.max(2, Math.round((H - padB - padT) * (b.count / max)));
+      var he = b.count ? Math.max(b.errors ? 3 : 0, Math.round(h * (b.errors / b.count))) : 0;
+      var hs = Math.max(0, h - he);
+      var base = H - padB;
+      if (b.count > 0) {
+        if (hs > 0) parts.push('<rect x="' + x.toFixed(1) + '" y="' + (base - hs).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hs + '" rx="2" fill="var(--accent)"><title>' + esc(b.start) + ' · ' + b.count + ' 次 · 均 ' + sec(b.avg_ms) + '</title></rect>');
+        if (he > 0) parts.push('<rect x="' + x.toFixed(1) + '" y="' + (base - hs - he).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + he + '" rx="2" fill="var(--bad)"><title>' + esc(b.start) + ' · ' + b.errors + ' 次失败</title></rect>');
+      } else {
+        parts.push('<rect x="' + x.toFixed(1) + '" y="' + (H - padB - 1) + '" width="' + bw.toFixed(1) + '" height="1" fill="var(--line)"/>');
+      }
+    });
+    svg.innerHTML = parts.join('');
+  }
+
+  function barList(el, rows, kind, total){
+    el.innerHTML = rows.map(function(r){
+      var p = total > 0 ? Math.max(2, Math.round(r.value / total * 100)) : 0;
+      return '<div class="row"><span class="name">' + esc(r.name) + '</span>' +
+        '<span class="bar ' + (kind || '') + '"><i style="width:' + p + '%"></i></span>' +
+        '<span class="num">' + esc(r.right) + '</span></div>';
+    }).join('');
+  }
+
+  function render(data){
+    var sm = data.summary || {};
+    var t = sm.turns || {}, tools = sm.tools || {};
+    cards(sm);
+    drawChart(sm);
+
+    var errs = sm.errors || {};
+    var errRows = Object.keys(errs).map(function(k){ return {name: k, value: errs[k], right: errs[k] + ' 次'}; });
+    $('errList').innerHTML = errRows.length ? '' : '<div class="empty">暂无失败轮次</div>';
+    if (errRows.length) barList($('errList'), errRows, '', errRows.reduce(function(a, r){ return a + r.value; }, 0));
+
+    var models = sm.models || {};
+    var mk = Object.keys(models);
+    $('modelChips').innerHTML = mk.length
+      ? mk.map(function(k){ return '<span class="chip">' + esc(k) + ' · ' + models[k] + '</span>'; }).join('')
+      : '<span class="chip mutedchip">暂无</span>';
+
+    var byName = tools.by_name || {};
+    var tNames = Object.keys(byName);
+    var tmax = 0; tNames.forEach(function(n){ if (byName[n].calls > tmax) tmax = byName[n].calls; });
+    $('toolList').innerHTML = tNames.length ? '' : '<div class="empty">还没有工具调用</div>';
+    if (tNames.length) {
+      barList($('toolList'), tNames.map(function(n){
+        var x = byName[n];
+        return {name: n, value: x.calls, right: x.calls + ' 次 · 成功 ' + x.ok + ' · 均 ' + sec(x.avg_ms)};
+      }), 'tool', tmax);
+    }
+
+    var recs = data.records || [];
+    $('recentEmpty').style.display = recs.length ? 'none' : 'block';
+    $('recentBody').innerHTML = recs.map(function(r){
+      var status = r.status === 'done' ? '成功' : (r.status === 'error' ? '失败' : (r.status === 'cancelled' ? '中断' : '进行中'));
+      var tc = (r.tool_calls || []).map(function(x){
+        return '<span class="pill ' + (x.ok ? 'tool-ok' : 'tool-bad') + '" title="' + esc(x.name + ' · ' + x.ms + 'ms') + '">' + esc(x.name) + (x.ok ? '' : ' ✕') + '</span>';
+      }).join('');
+      var tokens = (r.prompt_tokens || r.completion_tokens) ? ((r.prompt_tokens || 0) + '/' + (r.completion_tokens || 0)) : '—';
+      var errNote = r.status === 'error' && r.error_code ? ' <span class="mono">' + esc(r.error_code) + '</span>' : '';
+      return '<tr>' +
+        '<td class="mono" title="' + esc(r.ts) + '">' + esc(clock(r.ts)) + '</td>' +
+        '<td class="mono" title="' + esc(r.session_id) + '">' + esc(shortSid(r.session_id)) + '</td>' +
+        '<td><span class="pill ' + esc(r.status) + '">' + status + '</span>' + errNote + '</td>' +
+        '<td class="num">' + sec(r.elapsed_ms) + '</td>' +
+        '<td class="num">' + sec(r.first_token_ms) + '</td>' +
+        '<td>' + (r.has_attachment ? '<span class="pill cancelled">截图</span> ' : '') + (tc || '<span class="mono">—</span>') + '</td>' +
+        '<td class="num">' + (r.reply_chars || 0) + '</td>' +
+        '<td class="num mono">' + tokens + '</td>' +
+        '<td class="mono">' + esc(r.model || '—') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var g = sm.generated_at || '';
+    $('subLine').textContent = '进程启动 ' + (sm.since || '—') + ' · 数据截至 ' + g + ' · 每 ' + (REFRESH_MS / 1000) + ' 秒自动刷新';
+  }
+
+  function poll(){
+    fetch('/api/metrics?limit=40', { cache: 'no-store' })
+      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(data){
+        lastOk = Date.now();
+        var badge = $('liveBadge'); badge.classList.remove('stale');
+        $('liveText').textContent = '实时';
+        $('errBox').style.display = 'none';
+        render(data);
+      })
+      .catch(function(e){
+        var badge = $('liveBadge'); badge.classList.add('stale');
+        $('liveText').textContent = '失联';
+        $('errBox').style.display = 'block';
+        $('errBox').textContent = '读取 /api/metrics 失败（' + (e && e.message ? e.message : '网络错误') + '）：请确认 invest-agent chat-server 仍在运行。';
+      });
+  }
+
+  poll();
+  timer = setInterval(function(){ if (!document.hidden) poll(); }, REFRESH_MS);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) poll(); });
+})();
+</script>
+</body>
+</html>

@@ -228,7 +228,7 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
     <section id="tab-chat" class="tab">
       <div class="panel">
         <h2>问一问 · 本地投研 Agent</h2>
-        <div class="hint">先调用本地只读工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 15–40 秒，请稍候。</div>
+        <div class="hint">先调用本地只读工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 30–120 秒（期间服务端每 5 秒发心跳，保持页面在前台即可）。</div>
         <div class="chat-status" id="chatStatus"></div>
         <div class="chat-log" id="chatLog">
           <div class="chat-empty" id="chatEmpty">
@@ -252,7 +252,10 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
         </form>
         <div class="chat-foot">
           <span class="hint" style="margin:0">需要本机运行 <code>invest-agent chat-server --data-dir local/live_demo</code>；也可以直接访问 <code>http://127.0.0.1:8787/</code> 打开本页。</span>
-          <button type="button" class="chat-clear" id="chatClear">清空对话</button>
+          <span style="display:flex;gap:12px;flex:none;align-items:center">
+            <a class="chat-clear" id="chatMetricsLink" target="_blank" rel="noopener" style="text-decoration:none">服务观测 →</a>
+            <button type="button" class="chat-clear" id="chatClear">清空对话</button>
+          </span>
         </div>
       </div>
     </section>
@@ -870,6 +873,8 @@ async function askChat(text){
   }
   const attachRemove = document.getElementById('chatAttachRemove');
   if (attachRemove) attachRemove.addEventListener('click', clearChatAttachment);
+  const metricsLink = document.getElementById('chatMetricsLink');
+  if (metricsLink) metricsLink.href = chatUrl('/metrics');
   const clear = document.getElementById('chatClear');
   if (clear) clear.addEventListener('click', function(){
     if (chatBusy) return;

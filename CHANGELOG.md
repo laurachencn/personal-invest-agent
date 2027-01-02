@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.2] - 2027-01-02
+
+### Added
+- **SSE 心跳（修真机 `request:fail interrupted`）**：`server.py` `stream_with_heartbeat` 以「生产者任务 + 队列 + 5 s 超时」在模型静默期向流里插入 `: ping\n\n` 注释帧（`HEARTBEAT_S = 5.0`，`/api/health.features.sse_heartbeat_s` 可查）。事件契约不变（`data:` 帧不变），网页与小程序解析器只取 `data:` 行、自动忽略注释。实测：Mac 侧同请求 `start` 0.05 s → `tool get_gaps` 11.7 s → 首个 delta 53.6 s（静默 41.9 s），iOS 微信在该静默窗口掐断连接；加心跳后静默期每 5 s 收到 ping、整轮正常结束（52.5 s）。
+- **本地观测面板**：`src/invest_agent/chat/telemetry.py`（`TurnRecord`、`Telemetry`，进程内环形 500 条 + 追加 `<data_dir>/logs/chat_turns.jsonl`，重启回填；`instrument_turn` 包一层事件流）。每轮记录 `status(done|error|cancelled)`、`error_code`、`elapsed_ms`、`first_event_ms`、`first_token_ms`、`tool_calls[{name,ok,ms}]`、`reply_chars`、`prompt/completion_tokens`、`model`、`stream`、`message_chars`、`has_attachment`；**不保存问题与回答原文**；客户端断开记 `cancelled`。
+- 接口：`GET /api/metrics?limit=40` → `{ok, summary{turns,latency_ms(p50/p90/p95/max),first_token_ms,tools{by_name},errors,tokens,reply_chars,models,timeline(30×60s)}, records[]}`；`GET /metrics` → `apps/web/metrics.html` 观测面板（6 张 KPI 卡、30 桶柱状图、错误码分布、模型 chips、工具成功率、最近 40 轮表；3 s 自刷新、隐藏暂停）。
+- `done` 事件与非流式响应新增 `usage: {prompt_tokens, completion_tokens}`：`msagent.py` event sink 转发 ms-agent `turn_completed` 的 `UsageInfo`，`engine.turn` 跨 LLM 步累加（实测 `5738/439`，Ollama 流式下非零）。
+- 研究台「问一问」底部新增「服务观测 →」入口（`file://` 下同样指向 `http://127.0.0.1:8787/metrics`）；`docs/design/metrics-dashboard.png` 截图。
+- 小程序断线文案：`networkHint` 区分 `interrupted/timeout`（「连接被中断：模型可能还在生成，请保持前台与屏幕常亮后重试」）与真正连不上；两端口头提示改为「30–120 秒，期间每 5 秒发心跳」。
+- 测试：全量 **157 passed**（`tests/test_chat.py` 43 = 原 36 + 心跳 2 + usage 1 + 观测/metrics 4；其余不变）。
+
+### Fixed
+- `create_app` 新增参数曾与路由函数 `metrics_page` 同名导致 `/metrics` 抛 `'PosixPath' object is not callable`（与 P1 的 `web_index` 同类问题）→ 参数改名 `metrics_html`，补回归测试。
+
 ## [0.5.1] - 2027-01-02
 
 ### Added

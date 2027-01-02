@@ -309,6 +309,9 @@ Page({
 
     function networkHint(err) {
       const detail = err && err.errMsg ? err.errMsg : '';
+      if (/interrupt|timeout|timed out/i.test(detail)) {
+        return '连接被中断（' + detail + '）：模型可能还在生成；手机切后台/锁屏也会断开。请保持小程序在前台、屏幕常亮后重试（地址 ' + base + '）。';
+      }
       return '连接失败' + (detail ? '（' + detail + '）' : '') + '：请确认电脑端已运行 invest-agent chat-server（地址 ' + base + '），模拟器勾选“不校验合法域名”，真机需同一 Wi-Fi 且 config.js 为电脑局域网 IP';
     }
 

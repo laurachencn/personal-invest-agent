@@ -458,3 +458,140 @@ def test_screenshot_ocr_unavailable_and_no_text(monkeypatch):
     monkeypatch.setattr(intake, "ocr_image", lambda path: "   ")
     r2 = client.post("/api/screenshot", json={"image_base64": _png_b64()})
     assert r2.status_code == 422 and r2.json()["code"] == "no_text"
+
+
+# --------------------------------------------------------------------------- heartbeat + telemetry
+
+
+class SlowBackend(FakeBackend):
+    """Yields one tool event, stays silent, then finishes."""
+
+    async def stream(self, history, message):
+        self.calls.append({"history": list(history), "message": message})
+        yield {"type": "tool", "phase": "start", "name": "get_gaps", "label": "查档位缺口"}
+        await asyncio.sleep(0.25)
+        yield {"type": "tool", "phase": "done", "name": "get_gaps", "ok": True}
+        yield {"type": "delta", "text": "缺口是 R3。"}
+
+
+def test_sse_heartbeat_keeps_stream_alive_during_silence():
+    app = create_app(make_engine(SlowBackend()), web_index=None, heartbeat_s=0.05)
+    client = TestClient(app)
+    r = client.post("/api/chat", json={"message": "缺口？", "session_id": "hb", "stream": True})
+    assert r.status_code == 200
+    assert ": ping" in r.text  # SSE comments emitted while the model was silent
+    evs = parse_sse(r.text)
+    assert [e["type"] for e in evs] == ["start", "tool", "tool", "delta", "done"]
+    assert evs[-1]["reply"] == "缺口是 R3。"
+
+
+def test_stream_with_heartbeat_unit():
+    from invest_agent.chat.server import stream_with_heartbeat
+
+    async def events():
+        await asyncio.sleep(0.15)
+        yield {"type": "done", "reply": "ok", "session_id": "s", "tools": [], "meta": {}}
+
+    async def run():
+        return [f async for f in stream_with_heartbeat(events(), heartbeat_s=0.03)]
+
+    frames = asyncio.run(run())
+    assert frames[0].startswith(": ping")
+    assert frames[-1].startswith("data: ") and '"done"' in frames[-1]
+
+
+def test_engine_sums_usage_and_done_event_carries_it():
+    usage_events = [
+        {"type": "usage", "prompt_tokens": 120, "completion_tokens": 8},
+        {"type": "usage", "prompt_tokens": 200, "completion_tokens": 40},
+        {"type": "delta", "text": "好了"},
+    ]
+    eng = make_engine(FakeBackend(usage_events))
+    evs = asyncio.run(_collect(eng, "q", "s-usage"))
+    done = evs[-1]
+    assert done["type"] == "done"
+    assert done["usage"] == {"prompt_tokens": 320, "completion_tokens": 48}
+
+
+def test_metrics_endpoint_records_done_and_error_turns():
+    ok_backend = FakeBackend(
+        [
+            {"type": "tool", "phase": "start", "name": "get_gaps", "label": "查档位缺口"},
+            {"type": "tool", "phase": "done", "name": "get_gaps", "ok": True},
+            {"type": "usage", "prompt_tokens": 100, "completion_tokens": 20},
+            {"type": "delta", "text": "没有缺口。"},
+        ]
+    )
+    client, _ = _client(make_engine(ok_backend))
+    assert client.post("/api/chat", json={"message": "缺口？", "session_id": "m1"}).status_code == 200
+    bad = make_engine(FakeBackend([{"type": "error", "message": "Ollama 不可达"}]))
+    client2, _ = _client(bad)
+    client2.post("/api/chat", json={"message": "q", "session_id": "m2"})
+
+    # same telemetry instance via app state is per-app; query each
+    _, app = client, None
+    s1 = client.get("/api/metrics").json()
+    assert s1["ok"] is True
+    t = s1["summary"]["turns"]
+    assert t == {"total": 1, "done": 1, "error": 0, "cancelled": 0, "success_rate": 1.0}
+    assert s1["summary"]["tools"]["calls"] == 1 and s1["summary"]["tools"]["ok"] == 1
+    assert s1["summary"]["tokens"] == {"prompt": 100, "completion": 20}
+    rec = s1["records"][0]
+    assert rec["status"] == "done" and rec["session_id"] == "m1"
+    assert rec["tool_calls"][0]["name"] == "get_gaps" and rec["tool_calls"][0]["ok"] is True
+    assert rec["first_token_ms"] is not None and rec["elapsed_ms"] >= rec["first_token_ms"]
+    assert "message" not in rec and "reply" not in rec  # no content is stored
+
+    s2 = client2.get("/api/metrics").json()
+    assert s2["summary"]["turns"]["error"] == 1
+    assert s2["summary"]["errors"] == {"upstream": 1}
+    assert s2["records"][0]["error_code"] == "upstream"
+    assert client2.get("/api/metrics?limit=1").json()["records"].__len__() == 1
+
+
+def test_instrument_turn_marks_cancelled_and_tool_ok():
+    from invest_agent.chat.telemetry import Telemetry, instrument_turn
+
+    async def gen():
+        yield {"type": "tool", "phase": "start", "name": "get_gaps", "label": "查档位缺口"}
+        yield {"type": "delta", "text": "半句"}
+
+    async def run(tel):
+        stream = instrument_turn(gen(), telemetry=tel, session_id="c1")
+        await stream.__anext__()
+        await stream.__anext__()
+        await stream.aclose()
+
+    tel = Telemetry()
+    asyncio.run(run(tel))
+    rec = tel.recent(1)[0]
+    assert rec["status"] == "cancelled"
+    assert rec["tool_calls"][0]["name"] == "get_gaps"
+    assert rec["first_token_ms"] is not None
+
+
+def test_telemetry_jsonl_persists_and_reloads(tmp_path):
+    from invest_agent.chat.telemetry import Telemetry, TurnRecord
+
+    path = tmp_path / "logs" / "chat_turns.jsonl"
+    tel = Telemetry(path)
+    tel.record(TurnRecord(id="a1", ts="2027-01-02T17:00:00+08:00", session_id="s1", status="done", elapsed_ms=4200, first_token_ms=900, reply_chars=12))
+    tel.record(TurnRecord(id="a2", ts="2027-01-02T17:01:00+08:00", session_id="s2", status="error", error_code="timeout", elapsed_ms=150000))
+    again = Telemetry(path)
+    assert [r["id"] for r in again.recent(10)] == ["a2", "a1"]
+    sm = again.summary()
+    assert sm["turns"]["total"] == 2 and sm["errors"] == {"timeout": 1}
+    assert sm["latency_ms"]["p50"] == 4200 and sm["first_token_ms"]["p50"] == 900
+    assert len(sm["timeline"]) == 30
+
+
+def test_metrics_dashboard_page(tmp_path):
+    client, _ = _client()
+    r = client.get("/metrics")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "观测面板" in r.text and "/api/metrics" in r.text
+    app = create_app(make_engine(), web_index=None, metrics_html=tmp_path / "missing.html")
+    r2 = TestClient(app).get("/metrics")
+    assert r2.status_code == 200 and r2.json()["ok"] is True and "hint" in r2.json()
+    h = client.get("/api/health").json()
+    assert h["features"]["sse_heartbeat_s"] > 0 and h["features"]["metrics_endpoint"] == "/api/metrics"
