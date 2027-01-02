@@ -208,3 +208,121 @@ def test_load_shelf_missing_file(tmp_path):
             pass
         else:  # pragma: no cover
             raise AssertionError("expected FileNotFoundError")
+
+
+# ---------------- bocwm（中银理财公开货架） ----------------
+
+from invest_agent.data import bocwm  # noqa: E402
+
+
+def test_bocwm_term_and_currency_parsing():
+    assert bocwm.parse_term_from_name("中银理财-（1个月）最短持有期纯债理财产品") == (30.0, "1个月")
+    assert bocwm.parse_term_from_name("中银理财-稳富高评级7天持有期2号") == (7.0, "7天")
+    assert bocwm.parse_term_from_name("中银理财-（1年）最短持有期固收理财产品") == (365.0, "1年")
+    assert bocwm.parse_term_from_name("中银理财-聚富18个月持有期固收类") == (540.0, "18个月")
+    assert bocwm.parse_term_from_name("中银理财-QDII日计划（美元版）") == (1.0, "日计划")
+    assert bocwm.parse_term_from_name("中银理财-稳富封闭") == (None, "")
+    assert bocwm.currency_from_name("中银理财全球配置高评级美元封闭26130") == "USD"
+    assert bocwm.currency_from_name("中银理财全球配置高评级港币1个月") == "HKD"
+    assert bocwm.currency_from_name("中银理财-QDII日计划（日元版）") == "JPY"
+    assert bocwm.currency_from_name("中银理财全球配置高评级加元1个月") == "CAD"
+    assert bocwm.currency_from_name("中银理财-稳富30天") == "CNY"
+    assert bocwm.infer_product_type("中银理财-智富混合策略") == "混合类"
+    assert bocwm.infer_product_type("中银理财-纯债优选") == "固定收益类"
+    assert bocwm.infer_product_type("中银理财-稳富") == ""
+
+
+def test_bocwm_parse_rows_fields_and_dedupe():
+    rows = [
+        {"productCode": "WFG7D2A", "productName": "中银理财-（7天）最短持有期纯债", "startsPrice": 1.0,
+         "riskLevel": "R2中低风险", "productDetailUrl": "/3/10638.html"},
+        {"productCode": "WFG7D2A", "productName": "重复行", "riskLevel": "R2中低风险"},
+        {"productCode": "USD1", "productName": "中银理财全球配置美元封闭26130", "startsPrice": 1.0,
+         "riskLevel": "R3中风险", "productDetailUrl": "/3/99.html"},
+        {"productCode": "", "productName": "无代码"},
+    ]
+    df = bocwm.parse_rows(rows, as_of="2027-01-02")
+    assert list(df["product_code"]) == ["WFG7D2A", "USD1"]
+    r = df.iloc[0]
+    assert r["channel"] == bocwm.CHANNEL and r["manager"] == "中银理财"
+    assert r["risk_level"] == "R2" and r["term_days"] == 7.0 and r["term_desc"] == "7天"
+    assert r["currency"] == "CNY" and r["purchase_status"] == "在售"
+    assert r["source_url"] == "https://www.bocwm.cn/html/1/3/10638.html"
+    assert df.iloc[1]["product_code"] == "USD1" and df.iloc[1]["currency"] == "USD"
+
+
+def test_bocwm_fetch_paginates_and_writes_csv(tmp_path, monkeypatch):
+    pages = {
+        1: {"total": 15, "rows": [{"productCode": f"B{i}", "productName": f"中银理财-稳富{i}天持有期",
+                                   "riskLevel": "R2中低风险"} for i in range(10)]},
+        2: {"total": 15, "rows": [{"productCode": f"B{i}", "productName": f"中银理财-稳富{i}天持有期",
+                                   "riskLevel": "R3中风险"} for i in range(10, 15)]},
+    }
+    calls = []
+
+    def fake(page_no, **kw):
+        calls.append(page_no)
+        return pages[page_no]
+
+    monkeypatch.setattr(bocwm, "_query_page", fake)
+    df, meta = bocwm.fetch_bocwm_shelf(tmp_path, sleep_s=0, classify=False)
+    assert calls == [1, 2]
+    assert len(df) == 15 and meta["rows"] == 15 and meta["remote_total"] == 15
+    assert (tmp_path / "wealth_bocwm.csv").exists() and (tmp_path / "wealth_bocwm_meta.json").exists()
+    loaded = bocwm.load_bocwm_shelf(tmp_path / "wealth_bocwm.csv")
+    assert len(loaded) == 15 and loaded["product_code"].astype(str).tolist()[0] == "B0"
+    assert meta["by_risk"] == {"R2": 10, "R3": 5}
+
+
+def test_bocwm_fetch_applies_type_and_currency_category_pass(tmp_path, monkeypatch):
+    base_rows = [
+        {"productCode": "A1", "productName": "中银理财-稳富1天", "riskLevel": "R2中低风险"},
+        {"productCode": "A2", "productName": "中银理财-智富混合策略", "riskLevel": "R2中低风险"},
+        {"productCode": "A3", "productName": "中银理财-QDII日计划（美元版）", "riskLevel": "R3中风险"},
+    ]
+
+    def fake(page_no, **kw):
+        if kw.get("productTypeName") == "固定收益类":
+            return {"total": 1, "rows": [base_rows[0]]}
+        if kw.get("productTypeName") == "混合类":
+            return {"total": 1, "rows": [base_rows[1]]}
+        if kw.get("currency") == "美元":
+            return {"total": 1, "rows": [base_rows[2]]}
+        if kw.get("productTypeName"):
+            return {"total": 0, "rows": []}
+        if kw.get("currency"):
+            return {"total": 0, "rows": []}
+        return {"total": 3, "rows": base_rows}
+
+    monkeypatch.setattr(bocwm, "_query_page", fake)
+    df, meta = bocwm.fetch_bocwm_shelf(tmp_path, sleep_s=0, classify=True)
+    by = df.set_index("product_code")
+    assert by.at["A1", "product_type"] == "固定收益类"
+    assert by.at["A2", "product_type"] == "混合类"
+    assert by.at["A3", "currency"] == "USD"
+    assert meta["with_type"] == 2 and meta["with_non_cny"] == 1
+
+
+def test_cib_backfill_managers_exact_prefix_and_unknown():
+    cib = pd.DataFrame(
+        [
+            {"product_code": "C1", "short_name": "稳添利月盈86号D", "product_name": "稳添利月盈86号D", "manager": "以产品说明书为准"},
+            {"product_code": "C2", "short_name": "建信理财“嘉鑫”固收类最低持有14天", "product_name": "建信理财“嘉鑫”固收类最低持有14天", "manager": "以产品说明书为准"},
+            {"product_code": "C3", "short_name": "神秘产品1号", "product_name": "神秘产品1号", "manager": "以产品说明书为准"},
+            {"product_code": "C4", "short_name": "歧义前缀产品1号", "product_name": "歧义前缀产品1号", "manager": "以产品说明书为准"},
+        ]
+    )
+    spdb_ref = pd.DataFrame(
+        [{"product_name": "稳添利月盈86号A", "manager": "兴银理财"}]
+        + [{"product_name": f"建信理财“嘉鑫”固收类最低持有14天{i}", "manager": "建信理财"} for i in range(3)]
+        + [{"product_name": "歧义前缀产品A", "manager": "兴银理财"},
+           {"product_name": "歧义前缀产品B", "manager": "招银理财"},
+           {"product_name": "歧义前缀产品C", "manager": "浦银理财"}]
+    )
+    out, st = cib_onsale.backfill_managers(cib, spdb_ref)
+    m = out.set_index("product_code")["manager"]
+    assert m["C1"] == "兴银理财"  # 基础名精确匹配
+    assert m["C2"] == "建信理财"  # 前缀，>=3 且 >=90% 同机构
+    assert m["C3"] == "以产品说明书为准"  # 无依据不猜
+    assert m["C4"] == "以产品说明书为准"  # 前缀机构混杂（33%）不采用
+    assert st["total"] == 4 and st["filled"] == 2 and st["exact"] == 1 and st["prefix"] == 1

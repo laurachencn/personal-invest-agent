@@ -231,3 +231,66 @@ def test_sort_key_tie_breaks_by_perf_then_code():
     )
     out = _sort_key(df)["product_code"].tolist()
     assert out == ["D", "A", "C", "B"]
+
+
+# ---------------- 中银理财渠道 + 兴业发行机构回填 ----------------
+
+def _bocwm():
+    return pd.DataFrame(
+        [
+            {"product_code": "B1", "product_name": "中银理财-（1个月）最短持有期纯债", "manager": "中银理财",
+             "product_type": "固定收益类", "risk_level": "R2", "currency": "CNY", "term_desc": "1个月",
+             "term_days": 30, "purchase_status": "在售", "as_of": "2027-01-02", "source": "t", "source_url": ""},
+            {"product_code": "B2", "product_name": "中银理财-智富混合策略", "manager": "中银理财",
+             "product_type": "混合类", "risk_level": "R2", "currency": "CNY", "term_desc": "1年",
+             "term_days": 365, "purchase_status": "在售", "as_of": "2027-01-02", "source": "t", "source_url": ""},
+            {"product_code": "B_USD", "product_name": "中银理财全球配置美元封闭", "manager": "中银理财",
+             "product_type": "固定收益类", "risk_level": "R2", "currency": "USD", "term_desc": "1年",
+             "term_days": 365, "purchase_status": "在售", "as_of": "2027-01-02", "source": "t", "source_url": ""},
+        ]
+    )
+
+
+def test_rank_universe_includes_bocwm_and_filters_usd():
+    u = rank_universe(_spdb(), _cib(), _xingyin(), _bocwm(), tiers=TIERS, rules=RULES)
+    assert set(u["channel"]) == {"兴银理财官网", "浦发银行代销", "兴业银行代销", "中银理财官网"}
+    assert "B_USD" not in set(u["product_code"])
+    # 中银 R2 固收 S 档 + 1个月：84 + 6 + 2 + 0 = 92
+    row = u[u["product_code"] == "B1"].iloc[0]
+    assert row["safety"] == 92.0 and row["tier_key"] == "S" and row["tenor"] == "8-30天"
+    # 中银 R2 混合 1年：84 + 6 - 6 - 2 = 82
+    assert float(u[u["product_code"] == "B2"].iloc[0]["safety"]) == 82.0
+
+
+def test_build_ranking_with_bocwm_channel_meta():
+    rk = build_ranking(_spdb(), _cib(), _xingyin(), _bocwm(), tiers=TIERS, rules=RULES)
+    assert "中银理财官网" in rk["channels"]
+    assert rk["channels"]["中银理财官网"]["in_sale"] == 2  # B_USD 被过滤
+    assert any(b["channel"] == "中银理财官网" for b in rk["boards"])
+    sec = next(s for s in rk["sections"] if s["risk_level"] == "R2" and s["tenor"] == "8-30天")
+    assert "B1" in [it["product_code"] for it in sec["items"]]
+
+
+def test_rank_universe_backfills_cib_manager_from_reference():
+    cib = pd.DataFrame(
+        [
+            {"product_code": "C_MATCH", "short_name": "稳添利月盈86号D", "product_name": "稳添利月盈86号D",
+             "product_type": "固定收益类", "risk_level": "R2", "currency": "CNY", "term_desc": "1个月",
+             "term_days": 30, "as_of": "2027-01-02", "source": "t", "source_url": ""},
+        ]
+    )
+    xingyin_ref = pd.DataFrame(
+        [
+            {"product_code": f"X{i}", "product_name": f"稳添利月盈86号{s}", "risk_level": "R2",
+             "product_type": "固定收益类", "currency": "CNY", "term": "1个月", "term_days": 30,
+             "purchase_status": "开放申购", "ret_12m": 1.0, "as_of": "2027-01-02"}
+            for i, s in enumerate(["A", "B", "C"])
+        ]
+    )
+    u = rank_universe(None, cib, xingyin_ref, tiers=TIERS, rules=RULES)
+    row = u[u["product_code"] == "C_MATCH"].iloc[0]
+    assert row["manager"] == "兴银理财" and row["tier_key"] == "A"
+    # 84 + 4 + 2 + 0 = 90（若不回填则是 U 档 86）
+    assert row["safety"] == 90.0
+    st = u.attrs["cib_manager_stats"]
+    assert st["filled"] == 1 and st["exact"] == 1

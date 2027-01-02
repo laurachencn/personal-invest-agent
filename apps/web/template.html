@@ -498,7 +498,7 @@ function render(){
   const rankBoards = document.getElementById('rankBoards');
   rankMeta.innerHTML = ''; rankBoards.innerHTML = '';
   if (!rk) {
-    rankHint.textContent = '真实货架排名需要 live 模式，并先运行 refresh-wealth（兴银理财官网 / 浦发代销 / 兴业代销）；当前快照没有货架数据。';
+    rankHint.textContent = '真实货架排名需要 live 模式，并先运行 refresh-wealth（兴银理财官网 / 浦发代销 / 兴业代销 / 中银理财官网）；当前快照没有货架数据。';
     rankBoards.appendChild(el('div', 'empty', '合成样例 demo 不生成排名；运行 build --mode live 后会显示各渠道安全系数与综合推荐。'));
   } else {
     rankHint.textContent = '安全系数 = 档位基础分 + 发行机构层级 + 产品类型 + 期限流动性（个人规则，不是官方评级）。同期并列时参考近1年收益分位。' +

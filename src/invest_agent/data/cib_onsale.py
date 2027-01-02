@@ -170,3 +170,115 @@ def load_cib_onsale(path: str | Path) -> pd.DataFrame:
     df = pd.read_csv(p, dtype={"product_code": str}, encoding="utf-8-sig")
     df["risk_level"] = df["risk_level"].fillna("").astype(str).str.upper()
     return df
+
+
+# ---------------------------------------------------------------------------
+# 发行机构回填（保守启发式，不臆造）
+# ---------------------------------------------------------------------------
+
+MANAGER_UNKNOWN = "以产品说明书为准"
+
+
+def _ref_pairs(df: pd.DataFrame | None) -> list[tuple[str, str]]:
+    """从已披露发行机构的货架里取出 (产品名, 发行机构) 对。"""
+    if df is None or not len(df) or "product_name" not in df.columns:
+        return []
+    mcol = "manager" if "manager" in df.columns else ("issuer" if "issuer" in df.columns else None)
+    if not mcol:
+        return []
+    names = df["product_name"].fillna("").astype(str)
+    managers = df[mcol].fillna("").astype(str).str.strip()
+    pairs = []
+    for n, m in zip(names, managers):
+        if not n.strip() or not m or m == MANAGER_UNKNOWN:
+            continue
+        pairs.append((n, m))
+    return pairs
+
+
+def backfill_managers(
+    cib: pd.DataFrame,
+    *references: pd.DataFrame | None,
+    min_support: int = 3,
+    min_purity: float = 0.9,
+) -> tuple[pd.DataFrame, dict]:
+    """用已披露发行机构的货架（兴银 / 浦发 / 中银）为兴业代销产品推断发行机构。
+
+    规则（保守）：
+    1) 产品基础名（去掉括号注释 / 「份额」/ 末尾份额字母）完全一致 → 直接采用；
+    2) 否则按基础名前缀 8→4 字逐级回退，要求该前缀在参考货架里至少出现 ``min_support`` 次
+       且 ≥ ``min_purity`` 属于同一机构；
+    3) 仍未命中 → 保留「以产品说明书为准」（安全系数按 U 档 +0 计），不猜。
+    """
+    from collections import Counter
+
+    from ..core.ranking import base_name
+
+    out = cib.copy()
+    total = len(out)
+    if total == 0:
+        return out, {"total": 0, "exact": 0, "prefix": 0, "filled": 0, "unmatched": 0, "by_manager": {}}
+    if "manager" not in out.columns:
+        out["manager"] = MANAGER_UNKNOWN
+    out["manager"] = (
+        out["manager"].fillna(MANAGER_UNKNOWN).astype(str).str.strip().replace({"": MANAGER_UNKNOWN})
+    )
+    name_col = "short_name" if "short_name" in out.columns else "product_name"
+    names = out[name_col].fillna(out.get("product_name", "")).fillna("").astype(str)
+
+    refs: list[tuple[str, str]] = []
+    for ref in references:
+        refs.extend(_ref_pairs(ref))
+    exact: dict[str, str] = {}
+    prefix_counter: dict[str, Counter] = {}
+    for n, m in refs:
+        b = base_name(n)
+        if not b:
+            continue
+        exact.setdefault(b, m)
+        for L in (4, 5, 6, 7, 8):
+            if len(b) >= L:
+                prefix_counter.setdefault(b[:L], Counter())[m] += 1
+
+    def infer(name: str) -> tuple[str | None, str | None]:
+        b = base_name(name)
+        if not b:
+            return None, None
+        if b in exact:
+            return exact[b], "exact"
+        for L in (8, 7, 6, 5, 4):
+            if len(b) < L:
+                continue
+            c = prefix_counter.get(b[:L])
+            if not c:
+                continue
+            top, cnt = c.most_common(1)[0]
+            tot = sum(c.values())
+            if cnt >= min_support and cnt / tot >= min_purity:
+                return top, "prefix"
+        return None, None
+
+    n_exact = n_prefix = 0
+    for idx in out.index:
+        if out.at[idx, "manager"] != MANAGER_UNKNOWN:
+            continue
+        m, how = infer(names.loc[idx])
+        if not m:
+            continue
+        out.at[idx, "manager"] = m
+        if how == "exact":
+            n_exact += 1
+        else:
+            n_prefix += 1
+    filled = n_exact + n_prefix
+    stats = {
+        "total": int(total),
+        "exact": int(n_exact),
+        "prefix": int(n_prefix),
+        "filled": int(filled),
+        "unmatched": int(total - filled),
+        "coverage": round(filled / total, 4) if total else 0.0,
+        "by_manager": out["manager"].value_counts().head(12).to_dict(),
+        "method": "基础名精确匹配 -> 名称前缀(8→4字, ≥3只且≥90%同机构) 推断；未命中保留以产品说明书为准",
+    }
+    return out, stats

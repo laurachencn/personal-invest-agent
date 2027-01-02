@@ -26,7 +26,7 @@ TZ = timezone(timedelta(hours=8))
 RISK_BASE = {"R1": 92.0, "R2": 84.0, "R3": 72.0, "R4": 58.0, "R5": 42.0}
 TYPE_ADJ = {"现金管理类": 4.0, "固定收益类": 2.0, "混合类": -6.0, "权益类": -10.0}
 TENOR_ORDER = ["每日开放", "7天内", "8-30天", "31-90天", "91-180天", "181-365天", "1年以上", "未知"]
-CHANNEL_ORDER = ["兴银理财官网", "浦发银行代销", "兴业银行代销"]
+CHANNEL_ORDER = ["兴银理财官网", "浦发银行代销", "兴业银行代销", "中银理财官网"]
 
 RANK_DISCLAIMER = (
     "安全系数与综合推荐是基于公开货架数据与个人规则的排序结果，不是官方风险评级，"
@@ -207,13 +207,36 @@ def _unify_cib(df: pd.DataFrame) -> pd.DataFrame:
             "source": _col(df, "source", "兴业银行官网公开代销货架"),
             "product_code": df["product_code"].astype(str),
             "product_name": df["product_name"].astype(str),
-            "manager": _col(df, "manager", "以产品说明书为准"),
+            "manager": _col(df, "manager", "以产品说明书为准").replace({"": "以产品说明书为准"}),
             "product_type": _col(df, "product_type", ""),
             "risk_level": df["risk_level"].astype(str).str.upper(),
             "currency": _col(df, "currency", "CNY"),
             "term_desc": _col(df, "term_desc", ""),
             "term_days": pd.to_numeric(df["term_days"], errors="coerce") if "term_days" in df.columns else pd.NA,
             "purchase_status": "在售",
+            "rate_value": None,
+            "rate_basis": "",
+            "ret_12m": pd.NA,
+            "source_url": _col(df, "source_url", ""),
+        }
+    )
+    return out
+
+
+def _unify_bocwm(df: pd.DataFrame) -> pd.DataFrame:
+    out = pd.DataFrame(
+        {
+            "channel": "中银理财官网",
+            "source": _col(df, "source", "中银理财官网公开产品货架"),
+            "product_code": df["product_code"].astype(str),
+            "product_name": df["product_name"].astype(str),
+            "manager": _col(df, "manager", "中银理财").replace({"": "中银理财"}),
+            "product_type": _col(df, "product_type", ""),
+            "risk_level": df["risk_level"].astype(str).str.upper(),
+            "currency": _col(df, "currency", "CNY"),
+            "term_desc": _col(df, "term_desc", ""),
+            "term_days": pd.to_numeric(df["term_days"], errors="coerce") if "term_days" in df.columns else pd.NA,
+            "purchase_status": _col(df, "purchase_status", "在售"),
             "rate_value": None,
             "rate_basis": "",
             "ret_12m": pd.NA,
@@ -310,6 +333,7 @@ def rank_universe(
     spdb: pd.DataFrame | None = None,
     cib: pd.DataFrame | None = None,
     xingyin: pd.DataFrame | None = None,
+    bocwm: pd.DataFrame | None = None,
     *,
     tiers: dict | None = None,
     rules: dict | None = None,
@@ -318,6 +342,23 @@ def rank_universe(
     """把各渠道货架统一打分，返回带 safety/score/tenor 的明细表（未按渠道拆分）。"""
     tiers = tiers or default_tiers()
     rules = rules or default_rules()
+    cib_stats = None
+    if cib is not None and len(cib):
+        # 兴业代销货架不披露发行机构：用已披露机构的货架按名称保守回填（未命中保留原样）
+        try:
+            from ..data.cib_onsale import backfill_managers
+
+            xy_ref = xingyin
+            if (
+                xingyin is not None
+                and len(xingyin)
+                and "manager" not in xingyin.columns
+                and "issuer" not in xingyin.columns
+            ):
+                xy_ref = xingyin.assign(manager="兴银理财")
+            cib, cib_stats = backfill_managers(cib, xy_ref, spdb, bocwm)
+        except Exception:  # noqa: BLE001
+            cib_stats = None
     frames = []
     if xingyin is not None and len(xingyin):
         frames.append(_unify_xingyin(xingyin))
@@ -325,6 +366,8 @@ def rank_universe(
         frames.append(_unify_spdb(spdb))
     if cib is not None and len(cib):
         frames.append(_unify_cib(cib))
+    if bocwm is not None and len(bocwm):
+        frames.append(_unify_bocwm(bocwm))
     if not frames:
         return pd.DataFrame()
     df = pd.concat(frames, ignore_index=True)
@@ -333,13 +376,17 @@ def rank_universe(
             df = df[df["purchase_status"].isin(["在售", "开放申购", "募集期"])]
     df = df[df["currency"].fillna("CNY").astype(str) == "CNY"]
     df = df[df["risk_level"].isin(["R1", "R2", "R3", "R4"])]
-    return _add_scores(df.reset_index(drop=True), tiers, rules)
+    out = _add_scores(df.reset_index(drop=True), tiers, rules)
+    if cib_stats is not None:
+        out.attrs["cib_manager_stats"] = cib_stats
+    return out
 
 
 def build_ranking(
     spdb: pd.DataFrame | None = None,
     cib: pd.DataFrame | None = None,
     xingyin: pd.DataFrame | None = None,
+    bocwm: pd.DataFrame | None = None,
     *,
     tiers: dict | None = None,
     rules: dict | None = None,
@@ -348,10 +395,16 @@ def build_ranking(
     """生成 snapshot.ranking：机构层级 + 各渠道分档推荐板 + 跨渠道「综合推荐」sections。"""
     tiers = tiers or default_tiers()
     rules = rules or default_rules()
-    universe = rank_universe(spdb, cib, xingyin, tiers=tiers, rules=rules, in_sale_only=True)
+    universe = rank_universe(spdb, cib, xingyin, bocwm, tiers=tiers, rules=rules, in_sale_only=True)
+    cib_stats = universe.attrs.get("cib_manager_stats") if len(universe) else None
 
     channels_meta = {}
-    for name, df in (("兴银理财官网", xingyin), ("浦发银行代销", spdb), ("兴业银行代销", cib)):
+    for name, df in (
+        ("兴银理财官网", xingyin),
+        ("浦发银行代销", spdb),
+        ("兴业银行代销", cib),
+        ("中银理财官网", bocwm),
+    ):
         if df is None or not len(df):
             continue
         sub = universe[universe["channel"] == name]
@@ -436,7 +489,7 @@ def build_ranking(
                 )
 
     dates = []
-    for df in (spdb, cib, xingyin):
+    for df in (spdb, cib, xingyin, bocwm):
         if df is not None and len(df) and "as_of" in df.columns:
             dates += [str(v) for v in df["as_of"].dropna().tolist()]
     as_of = max(dates)[:10] if dates else ""
@@ -450,6 +503,8 @@ def build_ranking(
             "term_adj": "<=30天 0 / <=180天 -1 / <=365天 -2 / >365天 -4",
             "perf_pct": "同渠道×同档位×同期限档 开放申购样本(n>=5) 的近1年期收益分位；仅兴银官网有近1年收益口径，其余渠道不参与收益比较",
             "ranking_rule": "安全系数降序；并列时有收益分位者优先（分位高者在前），再按产品代码",
+            "cib_manager_backfill": "兴业代销货架不披露发行机构：用兴银/浦发/中银货架按基础名精确匹配，或名称前缀(8→4字, ≥3只且≥90%同机构)推断；未命中记「以产品说明书为准」(U 档 +0)",
+            "cib_manager_stats": cib_stats,
             "note": "个人规则评分，不是官方风险评级；收益口径因渠道而异，不可直接横向比较。",
         },
         "channels": channels_meta,

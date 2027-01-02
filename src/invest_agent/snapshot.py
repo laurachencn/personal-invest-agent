@@ -104,8 +104,10 @@ def build_snapshot(
     mode: str = "fixture",
     data_dir: str | Path | None = None,
     advice_pool_path: str | Path | None = None,
+    shelf_xingyin_path: str | Path | None = None,
     shelf_spdb_path: str | Path | None = None,
     shelf_cib_path: str | Path | None = None,
+    shelf_bocwm_path: str | Path | None = None,
 ) -> dict:
     holdings = load_holdings(holdings_path)
     wealth = load_wealth(wealth_path) if wealth_path else None
@@ -160,8 +162,21 @@ def build_snapshot(
         spdb_df = pd.read_csv(shelf_spdb_path, dtype={"product_code": str}, encoding="utf-8-sig")
     if shelf_cib_path and Path(shelf_cib_path).exists():
         cib_df = pd.read_csv(shelf_cib_path, dtype={"product_code": str}, encoding="utf-8-sig")
+    bocwm_df = None
+    if shelf_bocwm_path and Path(shelf_bocwm_path).exists():
+        try:
+            bocwm_df = pd.read_csv(shelf_bocwm_path, dtype={"product_code": str}, encoding="utf-8-sig")
+        except Exception:  # noqa: BLE001
+            bocwm_df = None
     xingyin_df = None
-    if advice_pool_path and Path(advice_pool_path).exists():
+    if shelf_xingyin_path and Path(shelf_xingyin_path).exists():
+        try:
+            raw = pd.read_csv(shelf_xingyin_path, dtype={"product_code": str}, encoding="utf-8-sig")
+            if {"product_code", "risk_level", "ret_12m", "purchase_status"} <= set(raw.columns):
+                xingyin_df = raw
+        except Exception:  # noqa: BLE001
+            xingyin_df = None
+    if xingyin_df is None and advice_pool_path and Path(advice_pool_path).exists():
         try:
             raw = pd.read_csv(advice_pool_path, dtype={"product_code": str}, encoding="utf-8-sig")
             if {"product_code", "risk_level", "ret_12m", "purchase_status", "source"} <= set(raw.columns):
@@ -170,8 +185,8 @@ def build_snapshot(
                     xingyin_df = raw
         except Exception:  # noqa: BLE001
             xingyin_df = None
-    if spdb_df is not None or cib_df is not None:
-        ranking = build_ranking(spdb_df, cib_df, xingyin_df)
+    if spdb_df is not None or cib_df is not None or xingyin_df is not None or bocwm_df is not None:
+        ranking = build_ranking(spdb_df, cib_df, xingyin_df, bocwm_df)
 
     dates: list[str] = []
     if wealth is not None and len(wealth):

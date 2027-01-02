@@ -12,7 +12,7 @@ from .config import data_home, repo_root
 from .data.funds import fetch_funds, load_funds
 from .data.lookthrough import fetch_lookthrough
 from .data.wealth import load_wealth
-from .data import cib_onsale, spdb, xingyin
+from .data import bocwm, cib_onsale, spdb, xingyin
 from .core.portfolio import load_holdings
 from .core.ranking import build_ranking
 from .core.advisor import advise_with_enrichment, default_rules
@@ -87,18 +87,24 @@ def cmd_build(args) -> int:
     elif getattr(args, "live_lookthrough", False):
         look = fetch_lookthrough(load_holdings(holdings_p), load_funds(funds_p), ddir)
     advice_pool = getattr(args, "advice_pool", None)
+    xingyin_p = getattr(args, "xingyin_shelf", None)
     spdb_p = getattr(args, "spdb_shelf", None)
     cib_p = getattr(args, "cib_shelf", None)
+    bocwm_p = getattr(args, "bocwm_shelf", None)
     if not advice_pool:
         if args.mode == "live" and (ddir / "wealth_xingyin.csv").exists():
             advice_pool = ddir / "wealth_xingyin.csv"
         else:
             advice_pool = wealth_p
     if args.mode == "live":
+        if not xingyin_p and (ddir / "wealth_xingyin.csv").exists():
+            xingyin_p = ddir / "wealth_xingyin.csv"
         if not spdb_p and (ddir / "wealth_spdb.csv").exists():
             spdb_p = ddir / "wealth_spdb.csv"
         if not cib_p and (ddir / "wealth_cib_onsale.csv").exists():
             cib_p = ddir / "wealth_cib_onsale.csv"
+        if not bocwm_p and (ddir / "wealth_bocwm.csv").exists():
+            bocwm_p = ddir / "wealth_bocwm.csv"
     snap = build_snapshot(
         holdings_path=holdings_p,
         wealth_path=wealth_p,
@@ -108,8 +114,10 @@ def cmd_build(args) -> int:
         mode=args.mode,
         data_dir=ddir,
         advice_pool_path=advice_pool,
+        shelf_xingyin_path=xingyin_p,
         shelf_spdb_path=spdb_p,
         shelf_cib_path=cib_p,
+        shelf_bocwm_path=bocwm_p,
     )
     out = Path(args.out) if args.out else ddir / "snapshot.json"
     write_snapshot(snap, out)
@@ -179,10 +187,29 @@ def cmd_refresh_wealth(args) -> int:
         df, meta = spdb.fetch_spdb_shelf(args.data_dir, progress=print)
         print(f"已保存 {meta['rows']} 条浦发代销货架 -> {data_home(args.data_dir) / 'wealth_spdb.csv'}")
         print(f"按档位: {meta['by_risk']} | 状态: {meta['by_status']} | 发行机构数: {len(meta['by_manager'])}")
+    if source in ("bocwm", "all"):
+        df, meta = bocwm.fetch_bocwm_shelf(args.data_dir, progress=print)
+        print(f"已保存 {meta['rows']} 条中银理财个人产品货架 -> {data_home(args.data_dir) / 'wealth_bocwm.csv'}")
+        print(f"按档位: {meta['by_risk']} | 期限可解析: {meta['with_term']} | 类型可识别: {meta['with_type']}")
     if source in ("cib_onsale", "all"):
         df, meta = cib_onsale.fetch_cib_onsale(args.data_dir, progress=print)
-        print(f"已保存 {meta['rows']} 条兴业代销在售货架 -> {data_home(args.data_dir) / 'wealth_cib_onsale.csv'}")
+        home = data_home(args.data_dir)
+        refs = []
+        for fn in ("wealth_xingyin.csv", "wealth_spdb.csv", "wealth_bocwm.csv"):
+            rp = home / fn
+            if rp.exists():
+                try:
+                    refs.append(pd.read_csv(rp, encoding="utf-8-sig", dtype=str))
+                except Exception:  # noqa: BLE001
+                    pass
+        print(f"已保存 {meta['rows']} 条兴业代销在售货架 -> {home / 'wealth_cib_onsale.csv'}（CSV 保持页面原样，发行机构在排名时推断）")
         print(f"按档位: {meta['by_risk']}")
+        if refs:
+            _, st = cib_onsale.backfill_managers(df, *refs)
+            print(
+                f"发行机构可推断: {st['filled']}/{st['total']} ({st['coverage']:.1%}) | "
+                f"精确 {st['exact']} / 前缀 {st['prefix']} | 前几: {list(st['by_manager'].items())[:6]}"
+            )
     print("说明：公开页面低频读取，仅个人研究；收益口径因渠道而异；不构成投资建议。")
     return 0
 
@@ -192,13 +219,15 @@ def cmd_rank_wealth(args) -> int:
     xp = Path(args.xingyin) if args.xingyin else ddir / "wealth_xingyin.csv"
     sp = Path(args.spdb) if args.spdb else ddir / "wealth_spdb.csv"
     cb = Path(args.cib) if args.cib else ddir / "wealth_cib_onsale.csv"
-    if not sp.exists() and not cb.exists() and not xp.exists():
+    bw = Path(args.bocwm) if getattr(args, "bocwm", None) else ddir / "wealth_bocwm.csv"
+    if not sp.exists() and not cb.exists() and not xp.exists() and not bw.exists():
         print("没有可用的货架数据：先运行 invest-agent refresh-wealth --source all", file=sys.stderr)
         return 2
     xdf = pd.read_csv(xp, dtype={"product_code": str}, encoding="utf-8-sig") if xp.exists() else None
     spdf = pd.read_csv(sp, dtype={"product_code": str}, encoding="utf-8-sig") if sp.exists() else None
     cbdf = pd.read_csv(cb, dtype={"product_code": str}, encoding="utf-8-sig") if cb.exists() else None
-    ranking = build_ranking(spdf, cbdf, xdf)
+    bwdf = pd.read_csv(bw, dtype={"product_code": str}, encoding="utf-8-sig") if bw.exists() else None
+    ranking = build_ranking(spdf, cbdf, xdf, bwdf)
     out = Path(args.out) if args.out else ddir / "wealth_ranking.json"
     out.write_text(json.dumps(ranking, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"排名结果 -> {out}")
@@ -368,8 +397,10 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--web-out", default=None)
     b.add_argument("--mp-out", default=None)
     b.add_argument("--advice-pool", default=None, help="产品池 CSV（默认：live 用 local/wealth_xingyin.csv；fixture 用 fixtures 产品样例）")
+    b.add_argument("--xingyin-shelf", default=None, help="兴银官网货架 CSV（默认 live 读 local/wealth_xingyin.csv）")
     b.add_argument("--spdb-shelf", default=None, help="浦发代销货架 CSV（默认 live 读 local/wealth_spdb.csv）")
     b.add_argument("--cib-shelf", default=None, help="兴业代销在售货架 CSV（默认 live 读 local/wealth_cib_onsale.csv）")
+    b.add_argument("--bocwm-shelf", default=None, help="中银理财官网货架 CSV（默认 live 读 local/wealth_bocwm.csv）")
     b.set_defaults(func=cmd_build)
 
     d = sub.add_parser("demo", help="build synthetic fixture demo and render web + miniprogram data")
@@ -387,8 +418,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--snapshot", default=str(data_home() / "snapshot.json"))
     x.set_defaults(func=cmd_xray)
 
-    rw = sub.add_parser("refresh-wealth", help="pull public bank wealth shelves: xingyin / spdb (浦发代销) / cib_onsale (兴业代销) / all")
-    rw.add_argument("--source", default="xingyin", choices=["xingyin", "spdb", "cib_onsale", "all"])
+    rw = sub.add_parser("refresh-wealth", help="pull public bank wealth shelves: xingyin / spdb (浦发代销) / cib_onsale (兴业代销) / bocwm (中银理财) / all")
+    rw.add_argument("--source", default="xingyin", choices=["xingyin", "spdb", "cib_onsale", "bocwm", "all"])
     rw.add_argument("--data-dir", default=None)
     rw.add_argument("--risk", nargs="+", default=None, help="risk levels, default R2 R3")
     rw.add_argument("--enrich", type=int, default=12, help="per bucket: enrich top N with 1/3/6/12m returns + fees")
@@ -412,6 +443,7 @@ def build_parser() -> argparse.ArgumentParser:
     rk.add_argument("--xingyin", default=None)
     rk.add_argument("--spdb", default=None)
     rk.add_argument("--cib", default=None)
+    rk.add_argument("--bocwm", default=None)
     rk.add_argument("--out", default=None)
     rk.add_argument("--top", type=int, default=30, help="max lines printed")
     rk.set_defaults(func=cmd_rank_wealth)

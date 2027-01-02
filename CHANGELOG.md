@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0] - 2027-01-02
+
+### Added
+- 中银理财官网公开个人产品货架适配器（`data/bocwm.py`）：`POST https://www.bocwm.cn/webApi/cms/product/queryStaticProducts`，在售 `productClass=[3,4]` 共 2,197 条（R1 818 / R2 1,287 / R3 90 / R4 2）；接口每页固定 10 条，无登录/无签名；币种与产品类型通过接口 `currency` / `productTypeName` 过滤分页回填（CNY 1,991 / 美元 152 / 其他 54；固定收益类 1,413 / 混合类 69 / 权益类 2 / 未分类 713），期限从产品名解析（2,005/2,197）；无收益率字段，不抓详情页。
+- 兴业代销发行机构回填（`cib_onsale.backfill_managers`）：用已披露机构的货架（兴银 / 浦发 / 中银）按基础名精确匹配，前缀回退（8→4 字，≥3 只且 ≥90% 同机构）；实测 **978/1,686（58.0%）** 回填（兴银 450、招银 164、平安 78、华夏 76、光大 70、浦银 55、信银 46…），其余 708 保留「以产品说明书为准」(U 档 +0)。原始 CSV 保持页面原样，回填在排名时计算并在 `method.cib_manager_stats` 记录。
+- 排名支持第 4 个渠道「中银理财官网」：`rank_universe(..., bocwm=)`、`build_ranking(..., bocwm=)`、CLI `rank-wealth --bocwm`、`build --bocwm-shelf`、`refresh-wealth --source bocwm|all`；live build 自动读取 `local/wealth_bocwm.csv`。
+- 小程序体验版发布指南（README「GitHub 与微信小程序」）：`cli upload` → 公众平台选体验版 → 加体验成员（个人主体上限 15）→ 发体验版二维码；分享用工程 `local/mp_share` 仅含合成持仓 + 真实货架排名。
+- 新增测试：`test_bocwm_*`（解析/分页/分类回填）、`test_cib_backfill_managers_*`、`test_rank_universe_includes_bocwm_and_filters_usd`、`test_build_ranking_with_bocwm_channel_meta`、`test_rank_universe_backfills_cib_manager_from_reference`；全量 **106 passed**。
+
+### Fixed
+- 中银理财非人民币产品（美元/港币等）不再进入 CNY 排名。
+- 兴业代销此前按 U 档（+0）保守计分导致全部偏低；回填后 S 档机构（建信 / 交银 / 中邮 / 农银等）产品可正常进入各期限档推荐。
+- 前端「换仓 · 推荐」空排名提示补充中银理财官网。
+
 ## [0.3.0] - 2027-01-02
 
 ### Added
