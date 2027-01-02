@@ -1,6 +1,8 @@
 llm:
   service: openai
-  model: llama3.1:8b
+  # 派生自 llama3.1:8b、num_ctx=16384：ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k
+  # 用默认 llama3.1:8b（4096）时，3 张截图 OCR + 10 个工具 schema 会触发 Ollama 静默截断
+  model: llama3.1:8b-16k
   openai_base_url: http://127.0.0.1:11434/v1
 
 generation_config:

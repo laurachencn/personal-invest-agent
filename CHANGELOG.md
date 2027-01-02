@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.6] - 2027-01-02
+
+### Fixed
+- **多截图提问只回一行工具调用文本**（现场：3 张产品截图 + 「按最近 3-6 个月年化收益排序」，助手回复 ```` ``` invest---screen_products(bucket="R2", limit=10) ``` ````，没有调用 `compare_holdings`，也没有正文）：
+  - 根因：Ollama 默认 `num_ctx=4096`，而本轮请求（系统提示 + 10 个工具 schema + 3 张截图 OCR + 历史）≈ 4660 tokens；Ollama 静默截断输入（`~/.ollama/logs/server.log`：`truncating input prompt limit=2050 prompt=4660 keep=4 new=2050`，`ollama server` 以 `-c 4096` 启动），模型丢失系统提示 / 工具模板，只吐出 17 tokens 的纯文本伪调用，这一个回合只有 1 次 LLM 调用、没有真正的工具事件。
+  - 新增 `config/Modelfile.llama3.1-16k`（`FROM llama3.1:8b` + `PARAMETER num_ctx 16384`）；`ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k` 后 `agent.yaml` 默认改用 `llama3.1:8b-16k`（`ollama ps` 确认 `CONTEXT 16384`，GPU 常驻 ≈ 6.9 GB）。`agent.yaml` 每轮读取，改配置无需重启 `chat-server`。
+  - `chat/engine.py:looks_like_tool_call_only` 扩展：除裸工具 JSON 外，也识别**纯文本伪工具调用**（`invest---screen_products(bucket="R2", limit=10)`、`compare_holdings(products=[...])`，带不带代码围栏均可，仅限已知工具名）→ 统一 `bad_reply` 可重试错误，不写入会话历史。
+  - Web（`apps/web/template.html`）与小程序（`utils/chat.js`）：收到 `bad_reply` 时丢弃已流式显示的伪调用残片，只保留「⚠ 提示 + 重试」；其它错误码仍保留已生成的半截文本。
+- 同步：`docs/03-CHAT-AGENT.md`（v0.5.6，新增 5.8 根因与修复、6.0 模型创建命令、测试数）、`README.md`、`docs/design/chat-architecture.svg` + 导出 PNG（默认模型与版本标签）；测试：全量 **201 passed**（`test_chat.py` 67、`js/chat_utils.test.mjs` 19）。
+
 ## [0.5.5] - 2027-01-02
 
 ### Added

@@ -235,19 +235,40 @@ def friendly_tool_name(raw: str) -> str:
     return name.strip()
 
 
-def looks_like_tool_call_only(text: str) -> bool:
-    """True when the whole reply is a bare tool-call JSON blob.
+_KNOWN_TOOL_NAMES = frozenset(TOOL_LABELS)
+# Bare pseudo call left in the text channel, e.g.
+# ``invest---screen_products(bucket="R2", limit=10)`` or ``screen_products(...)``.
+_PSEUDO_CALL_RE = re.compile(
+    r"^(?:[A-Za-z0-9_]+-{2,})?([a-z][a-z0-9_]*)\s*\((?:[^()]|\([^()]*\))*\)\s*[;.;]?$",
+    re.S,
+)
 
-    llama3.1:8b occasionally writes ``{"name": "get_gaps", "parameters": {}}``
-    into the content channel instead of issuing a real tool call (reproduced
-    with an empty/ambiguous prompt such as a bare "重试"). That is not an
-    answer: treat it as a retryable error so it never reaches the user or gets
-    written into session history.
+
+def looks_like_tool_call_only(text: str) -> bool:
+    """True when the whole reply is a bare tool call instead of an answer.
+
+    Two shapes seen with llama3.1:8b:
+
+    * JSON written into the content channel, e.g.
+      ``{"name": "get_gaps", "parameters": {}}`` (reproduced with a bare
+      "重试"). Prior to v0.5.6 this only happened on short prompts.
+    * Plain-text pseudo call like ``invest---screen_products(bucket="R2",
+      limit=10)`` — seen when Ollama silently truncated the prompt for an
+      over-long context (10 tool schemas + 3 screenshot OCRs > 4096 tokens),
+      so the model lost its tool-calling template and wrote the call as prose.
+
+    Neither is an answer: treat it as a retryable ``bad_reply`` error so it
+    never reaches session history as an assistant turn.
     """
     s = str(text or "").strip()
     if s.startswith("```"):
         s = re.sub(r"^```[A-Za-z0-9_-]*\s*|\s*```$", "", s).strip()
-    if not s or s[0] not in "{[":
+    if not s:
+        return False
+    m = _PSEUDO_CALL_RE.match(s)
+    if m and m.group(1) in _KNOWN_TOOL_NAMES:
+        return True
+    if s[0] not in "{[":
         return False
     try:
         data = json.loads(s)

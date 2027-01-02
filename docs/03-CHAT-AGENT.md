@@ -1,6 +1,6 @@
 # 03 · 对话 Agent（P1「问一问」）
 
-> 版本：v0.5.5（P1 + U-C1 截图摄入 + SSE 心跳 + 本地观测 + 多图上传 / 阶段收益对比表 / 悬浮入口 + 可续传回合、错误重试、管道表转原生表格 + **换仓替代候选原生表（年化收益率）、按住语音输入（本机 faster-whisper）、文档 / 设计图同步守卫**）· 状态：**PR #2 / #3 / #4 已合入 main；PR #5（v0.5.3 + v0.5.4 + v0.5.5）待合入**
+> 版本：v0.5.6（P1 + U-C1 截图摄入 + SSE 心跳 + 本地观测 + 多图上传 / 阶段收益对比表 / 悬浮入口 + 可续传回合、错误重试、管道表转原生表格 + 换仓替代候选原生表（年化收益率）、按住语音输入（本机 faster-whisper）、文档 / 设计图同步守卫 + **修复 Ollama 4k 上下文截断：默认模型换 16k、伪工具调用文本拦截**）· 状态：**PR #2 / #3 / #4 已合入 main；PR #5（v0.5.3–v0.5.6）待合入**
 > 范围：Web 网页与微信小程序提供右下角**悬浮「问一问」入口**，接本地 `chat-server`，由 ms-agent 驱动本地 Ollama 7B/8B 模型，**只通过只读 MCP 工具**读取本地快照数据后回答。输入通道：**文字**（主路径）+ **产品截图**（最多 9 张；本机 macOS Vision OCR → 摘要回显 → 随消息发送；多图对比输出**原生阶段收益对比表**）+ **语音**（v0.5.5：按住说话 → 松手 `POST /api/asr` 本机 faster-whisper 转文字 → 填回输入框可编辑；不上传音频）。换仓候选输出**原生替代候选表**（每产品一行 + 年化收益率，无净值）。
 > 设计图：`docs/design/chat-architecture.{svg,png}`（架构 + 数据流）、`chat-user-flow.{svg,png}`（用户流程）、`chat-ux-mock.html` + `chat-ux-{mock,web,mp}.png`（Web / 小程序 UX mock）。
 > 边界：仅本地 demo，不上架、不接交易下单、不构成投资建议；不新增任何外部数据源；仓库内全部为合成样例数据，真实持仓/真实 AppID 不入库。
@@ -74,6 +74,7 @@
 | 30 | 语音输入（v0.5.5）：两端按住麦克风说话 → 松手 `POST /api/asr` → 本机 `faster-whisper`（ctranslate2 CPU int8，模型放 `local/asr_models/whisper-small`，gitignored）转文字 → 追加到输入框（可编辑、不自动发送）；上滑取消 / 快速轻点切换免提 / 60 s 上限 / 权限被拒引导；未安装时可从 `features.voice_input` 得知并禁用按钮 | ✅ 实测「我持有9K90055W已经60天要不要换。」≈ 4.4 s | `chat/asr.py`、`chat/server.py`、`apps/web/template.html`、`apps/miniprogram/pages/index/*` |
 | 31 | ms-agent voice 能力调研：仅 TTS 工具（`ms_agent.tools.audio_generator.AudioGenerator` / `EdgeTTSGenerator`，依赖 `edge-tts` 云端），**无 ASR / voice agent / 实时语音** → 语音输入自建本机 ASR | ✅ | 见 5.7 |
 | 32 | 文档与设计图同步守卫 + PR 模板（v0.5.5）：`test_docs_and_design_sync_with_current_version` 校验 pyproject/`__version__`、CHANGELOG 当前版本、03 文档版本、设计资产齐全、server 路由与 `features` 标志均出现在文档与架构图、PR 模板含设计图文件名；`.github/PULL_REQUEST_TEMPLATE.md` 内嵌同步 checklist | ✅ | `tests/test_repo_hygiene.py`、`.github/PULL_REQUEST_TEMPLATE.md` |
+| 33 | 修多截图提问只回一行伪工具调用文本（v0.5.6）：默认模型改 `llama3.1:8b-16k`（`config/Modelfile.llama3.1-16k`，`num_ctx 16384`，避免 Ollama 静默截断 + 4k 提示）；`looks_like_tool_call_only` 同步识别纯文本伪调用（`invest---screen_products(...)` 等）；两端 `bad_reply` 丢弃已流式残片 | ✅ 见 5.8；`ollama ps` = `CONTEXT 16384`、`server.log` 无 truncating | `agent.yaml`、`config/Modelfile.llama3.1-16k`、`chat/engine.py`、两端渲染 |
 
 ---
 
@@ -112,7 +113,7 @@ POST /api/asr        (audio_base64, format?, language?) → 本机 faster-whispe
                            tools.invest.args 追加 `--data-dir <home>`
                                │
                                ▼
-                 ms-agent 1.7 LLMAgent ── Ollama（OpenAI 兼容，默认 llama3.1:8b）
+                 ms-agent 1.7 LLMAgent ── Ollama（OpenAI 兼容，默认 llama3.1:8b-16k，num_ctx 16384）
                                │ stdio MCP
                                ▼
                  invest_agent.mcp_server（只读 10 工具）── local/<data_dir>/snapshot.json
@@ -308,6 +309,33 @@ POST /api/asr        (audio_base64, format?, language?) → 本机 faster-whispe
    - 实测（2027-01-02，faster-whisper-small，CPU int8）：`say -v Tingting` 合成「我持有九K九零零五五W已经六十天要不要换」16 kHz 单声道 wav（178 KB）→ `我持有9K90055W已经60天要不要换。`，含模型加载总耗时 ≈ 4.4 s。
 3. **ms-agent voice 能力调研结论**：`ms-agent 1.7.x` 只有 **TTS 工具** `ms_agent.tools.audio_generator`（`AudioGenerator` / `EdgeTTSGenerator.generate_audio(text)`，需装 `edge-tts` 并访问微软云端，默认音色 `zh-CN-YunjianNeural`），**没有 ASR、没有 voice agent、没有实时语音对话 / 语音输入**（其 webui 前端只有音频图标 SVG）。因此「语音输入」只能自建（即本节第 2 项，本机转写、不引入云端）；若后续要做「语音播报回答」，可即时接入的是 `AudioGenerator`（但会把回答文本发到微软 TTS，需单独开关与明示）。
 
+### 5.8 Ollama 上下文截断与伪工具调用文本（v0.5.6）
+
+**现象**：3 张产品截图 + 「你帮我看一下这几个产品按照他们的最近 3-6 个月的年化收益排序」→ 助手气泡只显示
+
+```
+```
+invest---screen_products(bucket="R2", limit=10)
+```
+```
+
+没有工具 chip、没有对比表、没有正文。服务端与 Ollama 都「在跑」，问题不在服务健康度。
+
+**定位**（2027-01-02 21:07 这一轮）：
+
+- `~/.ollama/logs/server.log` 中该轮请求只有 1 次 `POST /v1/chat/completions`（200，25.6 s，其中 10.9 s 是模型重新加载），前面紧跟一条 WARN：
+  `truncating input prompt limit=2050 prompt=4660 keep=4 new=2050`。llama-server 以 `-c 4096` 启动（Ollama 默认 `num_ctx`），本轮输入 ≈ 4660 tokens（系统提示 + 10 个工具 schema + 3 张截图 OCR + 历史）超出 4096，被 Ollama 静默截断到 2050（`keep=4`：只留开头 4 个 token + 尾部），输出上限参数占掉其余预算。
+- 截断后模型看不到完整的系统提示与工具模板 → 没有发出结构化 tool call，只生成 17 tokens 的纯文本伪调用（`invest---screen_products(...)` 正是 ms-agent 注册的 `server---tool` 全名形态）；同时 `screen_products` 本身也不是多截图场景该调的工具（规则 8 要求 `compare_holdings`）。
+- 客户端守卫 `looks_like_tool_call_only` 当时只识别「整段回复是裸工具 JSON」（`{"name": ..., "parameters": ...}`），不识别这种 `名字(参数)` 文本形态 → 伪调用被当作正常 `done.reply` 回显并写入会话历史。日志显示「多图 + 较长提示」在 18:33、18:36、18:39、18:41、20:02、20:05 多次也发生过截断，说明不是偶发。
+
+**修复**（三层）：
+
+1. **根因 · 放大上下文**：新增 `config/Modelfile.llama3.1-16k`（`FROM llama3.1:8b` + `PARAMETER num_ctx 16384`），`ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k`，`agent.yaml` 的 `llm.model` 默认改为 `llama3.1:8b-16k`。`ollama ps` 确认 `CONTEXT 16384`、GPU 常驻 ≈ 6.9 GB（本机 16 GB 内存 / 10.2 GiB 可用 Metal）。注：Ollama `/v1/chat/completions` 会忽略请求里的 `options.num_ctx`（已实测，`ollama ps` 仍显示 4096），所以不能用 `generation_config.extra_body` 传，必须换派生模型；`agent.yaml` 每轮读取，换模型名无需重启 `chat-server`。
+2. **守卫 · 识别纯文本伪调用**：`engine.looks_like_tool_call_only` 在裸 JSON 之外新增 `_PSEUDO_CALL_RE`：整段（去代码围栏后）形如 `[命名空间---]已知工具名(参数...)` 即判 `True`（仅限 `TOOL_LABELS` 中的 10 个工具名，`not_a_tool(...)` 或正文里的提及不误伤）→ 与裸 JSON 一样返回可重试 `bad_reply`，不写会话历史。
+3. **UX · 丢掉残片**：`bad_reply` 是在流式 delta 之后才判定的，两端收到该错误码时先清空已显示的伪调用残片，再渲染「⚠ 提示 + 重试」；其它错误码（`timeout` 等）仍保留已生成的半截文本。
+
+**回归测试**：`test_chat.py` 新增 `test_looks_like_tool_call_only` 文本伪调用断言 + `test_engine_pseudo_text_tool_call_is_retryable_error_and_not_saved`；`tests/js/chat_utils.test.mjs` 新增 `bad_reply` 清空残片、其它错误保留残片的用例。
+
 ---
 
 ## 6. 本地运行
@@ -324,8 +352,12 @@ for f in config.json tokenizer.json vocabulary.txt model.bin; do
   curl -L -o "local/asr_models/whisper-small/$f" \
     "https://www.modelscope.cn/models/Systran/faster-whisper-small/resolve/master/$f"
 done
-# 本地模型（任选其一；默认 agent.yaml 用 llama3.1:8b，可用 --model 覆盖）
-ollama list && ollama serve
+# 本地模型（默认 agent.yaml 用 llama3.1:8b-16k；--model 可覆盖）
+ollama pull llama3.1:8b
+# 必须派生 16k 上下文模型：默认 4096 会在多截图 / 长对话时被 Ollama 静默截断（见 5.8）
+ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k
+ollama ps   # 确认 CONTEXT 16384
+ollama serve
 ```
 
 ### 6.1 Demo A · Web 端（推荐演示路径）
@@ -423,7 +455,7 @@ curl -sN -X POST http://127.0.0.1:8787/api/chat -H 'Content-Type: application/js
 ## 7. 测试
 
 ```bash
-# 全量：200 tests（含 node:test 子进程；无 node 时对应 3 个用例 skip）
+# 全量：201 tests（含 node:test 子进程；无 node 时对应 3 个用例 skip）
 TMPDIR=$(mktemp -d) .venv/bin/python -m pytest -q
 
 # 只跑对话相关
@@ -433,12 +465,12 @@ node --test tests/js/chat_utils.test.mjs
 
 | 测试文件 | 覆盖 |
 |---|---|
-| `tests/test_chat.py`（66） | 原 25 项 + 截图 + 心跳 + 观测 + 多图与表格（v0.5.3）+ **v0.5.4 稳健性**（裸工具 JSON → `bad_reply`、管道表 → `markdown`、`seq` 连续、`turn_id`+`since` 续传、`TurnJob` 断开后跑完）+ **v0.5.5**：换仓工具结果 → `advice` 表且正文竖线拼行被剥、`advice` 兜底文案、`RESULT_FORWARD_TOOLS` 转发、`/api/asr` 成功 / 参数校验 / 错误映射（`too_large`/`too_short`/`no_speech`/`asr_unavailable`/`timeout`/`asr_failed`）、`/api/health` 的 `voice_input`/`asr_model`/`voice_max_bytes`、`asr.py` 辅助函数、Web 模板语音与替代候选表接线 |
+| `tests/test_chat.py`（67） | 原 25 项 + 截图 + 心跳 + 观测 + 多图与表格（v0.5.3）+ **v0.5.4 稳健性**（裸工具 JSON → `bad_reply`、管道表 → `markdown`、`seq` 连续、`turn_id`+`since` 续传、`TurnJob` 断开后跑完）+ **v0.5.5**：换仓工具结果 → `advice` 表且正文竖线拼行被剥、`advice` 兜底文案、`RESULT_FORWARD_TOOLS` 转发、`/api/asr` 成功 / 参数校验 / 错误映射（`too_large`/`too_short`/`no_speech`/`asr_unavailable`/`timeout`/`asr_failed`）、`/api/health` 的 `voice_input`/`asr_model`/`voice_max_bytes`、`asr.py` 辅助函数、Web 模板语音与替代候选表接线 + **v0.5.6**：纯文本伪工具调用（`invest---screen_products(bucket="R2", limit=10)` / `compare_holdings(...)`）→ `bad_reply` 且不写历史 |
 | `tests/test_tables.py`（11） | `fmt_pct`；`build_compare_table` 行/列/脚注/缺失 `—`/`need_confirm`/空输入；`held_days_by_code` 逐图覆盖；`trim_reply_for_table` 项目符号清理与截断；`strip_pipe_tables`；`extract_markdown_tables`（缺口/候选两表、无外框管道、短行补 `—`、标题提取）；**v0.5.5**：`annualized_pct`（优先近 1 年、否则 3/6/1 月复利折算、绝不读 `latest_nav`）、`build_advice_table` 每候选一行 + 年化列 + 无净值脚注 + 空 alternatives 跳过、`get_holding_advice` 的 `items[]` 兼容 |
 | `tests/test_compare.py`（6） | 份额基础名/字母辅助函数；`match_xingyin_row`（精确/份额字母不猜/基础名+份额）；`compare_holdings` 浦发→兴银映射与未匹配/未收录；逗号字符串与去重；7B 风格参数容错（方括号串/JSON 数组/整数列表/字典列表）；`advise_holding` 浦发回退与缺失报错 |
 | `tests/test_mcp.py`（15） | 原 6 工具 + `get_holding_advice` 过滤与空结果 + `get_wealth_ranking` 的 top/limit 边界/`ignored_filters`/`by_tenor`/channel `boards`/tenor `sections`/无 ranking 报错/无 advice 报错/去空字段 |
 | `tests/test_miniprogram_chat.py`（3） | 用 `node --test` 跑 JS 单测；检查 WXML/JS/WXSS：悬浮 `chat-fab`/`openChat`（无 `data-tab="chat"`）、`chatAttachments`、`ocrOneFile`/`appendAttachments`、`normalizeTableEvent`/`cmp-table`、`/api/screenshot`、`enableChunked`；**v0.5.5**：语音接线（`startVoice`/`moveVoice`/`endVoice`/`cancelVoice`/`finishVoiceTap`、`getRecorderManager`、`/api/asr`、`audio_base64`、`appendVoiceText`、`chatRecording`/`chatAsrBusy`/`chatVoiceReady`/`voiceHandsfree`/`voiceCancelArmed`、`.voice-bar` 样式）；`node --check` 4 个 JS 文件 |
-| `tests/js/chat_utils.test.mjs`（18 node:test 子用例） | 原 11 项 + 多附件 `buildChatPayload`（`attachments: [{text}]`）、`appendAttachments`/`attachmentsSummary`/`MAX_ATTACHMENTS`、`applyChatEvent` 的 `table` 事件归一化 + v0.5.4：`newTurnId`/`isRetryText`、`error` 标记 `retryable` 且 `done` 清除、`kind=markdown` 表格的 `nameLabel` 与中性色 + v0.5.5：`appendVoiceText`（去空白 / 去重 / 空格拼接） |
+| `tests/js/chat_utils.test.mjs`（19 node:test 子用例） | 原 11 项 + 多附件 `buildChatPayload`（`attachments: [{text}]`）、`appendAttachments`/`attachmentsSummary`/`MAX_ATTACHMENTS`、`applyChatEvent` 的 `table` 事件归一化 + v0.5.4：`newTurnId`/`isRetryText`、`error` 标记 `retryable` 且 `done` 清除、`kind=markdown` 表格的 `nameLabel` 与中性色 + v0.5.5：`appendVoiceText`（去空白 / 去重 / 空格拼接）+ v0.5.6：`bad_reply` 清空已流式残片、其它错误保留残片 |
 | `tests/test_repo_hygiene.py` | 仓库卫生（无真实 AppID 等）+ **v0.5.5** `test_docs_and_design_sync_with_current_version`：版本号一致、CHANGELOG 当前版本、03 文档含当前版本、8 个设计资产存在、`server.py` 所有 `/api/...` 路由与 `features` 标志均出现在文档与 `chat-architecture.svg`、PR 模板含设计图文件名 |
 
 无头浏览器检查（可选，开发机，v0.5.3 已实测）：Playwright Chromium 打开 `http://127.0.0.1:8787/`（390px 视口，mock `/api/screenshot` 与 `/api/chat` 回放真实 e2e 的 `table` 事件）→ 悬浮 `#chatFab` 可见、点击打开后隐藏、多图缩略条 3/9 可移除再补回、请求带 3 条 `attachments`、`.cmp-card` 3 组 5 列无横向溢出、`#chatBack` 回到体检且悬浮图标恢复、无 console/page 报错（截图在本地 `.tmp/shots/web_*.png`，不入库）。
@@ -457,6 +489,7 @@ node --test tests/js/chat_utils.test.mjs
 **已知限制**
 
 - 7B 模型在 CPU 上慢（30–110 s），且偶发不稳定；换 `--model qwen2.5:7b-instruct` 可对比（未做系统评测）。模型名以 `agent.yaml` 的 `llm.model` 为准，`--model` 覆盖。
+- 上下文窗口（v0.5.6）：默认模型 `llama3.1:8b-16k` 是 `llama3.1:8b` 的 16k `num_ctx` 派生模型（`config/Modelfile.llama3.1-16k`，GPU 常驻 ≈ 6.9 GB）；若换回默认 `num_ctx=4096` 的模型，多截图 / 长历史会被 Ollama 静默截断（`server.log` 的 `truncating input prompt`），表现为只回一行伪工具调用或答非所问。`--model qwen2.5:7b-instruct` 等其它模型需自行确认其上下文 ≥ 16k（或同样派生）。仓库不提供模型权重；`agent.yaml` 每轮读取，改模型名无需重启 `chat-server`。
 - 工具调用对齐是启发式提示词，没有 function-calling 强约束；换更强模型效果应更好。
 - 会话与并发都是进程内内存/单锁：不支持多 worker（`--workers 1`），重启即失忆。
 - 单轮 500 字、历史 6 轮为经验值，未做长度自适应。
@@ -487,4 +520,4 @@ node --test tests/js/chat_utils.test.mjs
 - CI：`.github/workflows/ci.yml`（随 PR #2 进 main）；PR 模板：`.github/PULL_REQUEST_TEMPLATE.md`（含文档 / 设计图同步 checklist）
 - 一句话运行：`.venv/bin/invest-agent chat-server --data-dir local/live_demo` → `http://127.0.0.1:8787/`（观测页 `/metrics`）
 
-> PR #2 已 merge；PR #3（`p1/obs → main`：SSE 心跳 + 观测面板）、PR #4（`fix/secret-scan-appid`：脱敏真实 AppID + CI 卫生测试）、PR #5（`feat/p1.1-multi-compare → main`：多图 / 原生对比表 / 浦发同款匹配 / 悬浮入口 / 换仓替代候选表 / 按住语音输入 / 文档同步守卫；分支内含 #4 的合并提交；依赖 #3 的心跳与观测代码）见 GitHub。
+> PR #2 已 merge；PR #3（`p1/obs → main`：SSE 心跳 + 观测面板）、PR #4（`fix/secret-scan-appid`：脱敏真实 AppID + CI 卫生测试）、PR #5（`feat/p1.1-multi-compare → main`：多图 / 原生对比表 / 浦发同款匹配 / 悬浮入口 / 换仓替代候选表 / 按住语音输入 / 文档同步守卫 / 16k 上下文与伪工具调用拦截；分支内含 #4 的合并提交；依赖 #3 的心跳与观测代码）见 GitHub。

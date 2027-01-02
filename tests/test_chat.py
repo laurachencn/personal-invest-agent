@@ -861,6 +861,14 @@ def test_looks_like_tool_call_only():
     assert looks_like_tool_call_only('{"name": "get_gaps", "parameters": {}}')
     assert looks_like_tool_call_only('```json\n{"name": "get_gaps", "arguments": {}}\n```')
     assert looks_like_tool_call_only('[{"name": "a", "parameters": {}}]')
+    # v0.5.6：Ollama 截断上下文后模型把工具调用写成纯文本（现场：3 张截图 + screen_products）
+    assert looks_like_tool_call_only('```\ninvest---screen_products(bucket="R2", limit=10)\n```')
+    assert looks_like_tool_call_only('invest---screen_products(bucket="R2", limit=10)')
+    assert looks_like_tool_call_only('compare_holdings(products=["9K90055W", "9S65024A"])')
+    assert looks_like_tool_call_only('```python\nadvise_holding(product="9K90055W")\n```')
+    assert not looks_like_tool_call_only('建议调用 screen_products 查一下 R2 候选')
+    assert not looks_like_tool_call_only('not_a_tool(some_arg=1)')
+    assert not looks_like_tool_call_only('结论：screen_products(bucket="R2")')
     assert not looks_like_tool_call_only('结论：{"name": "x", "parameters": {}}')
     assert not looks_like_tool_call_only('{"name": "x"}')
     assert not looks_like_tool_call_only('{"a": 1}')
@@ -876,6 +884,19 @@ def test_engine_bare_tool_call_json_is_retryable_error_and_not_saved():
     assert evs[-1]["code"] == "bad_reply"
     assert "工具调用" in evs[-1]["message"]
     assert eng.store.history("s-leak") == []
+
+
+def test_engine_pseudo_text_tool_call_is_retryable_error_and_not_saved():
+    events = [
+        {"type": "delta", "text": "```\n"},
+        {"type": "delta", "text": 'invest---screen_products(bucket="R2", limit=10)'},
+        {"type": "delta", "text": "\n```"},
+    ]
+    eng = make_engine(FakeBackend(events))
+    evs = asyncio.run(_collect(eng, "帮我看看这几个产品按年化收益排序", "s-pseudo"))
+    assert evs[-1]["type"] == "error"
+    assert evs[-1]["code"] == "bad_reply"
+    assert eng.store.history("s-pseudo") == []
 
 
 def test_engine_converts_pipe_table_to_native_table_without_tool_table():

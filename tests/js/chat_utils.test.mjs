@@ -209,6 +209,15 @@ test('error event marks message retryable, done clears it', () => {
   assert.equal(r2.messages[0].content, '好的');
 });
 
+test('bad_reply error drops streamed pseudo tool-call fragments; other errors keep partial text', () => {
+  const partial = [{ id: 'a1', role: 'assistant', content: 'invest---screen_products(bucket="R2")', tools: [], pending: true }];
+  const rb = chat.applyChatEvent(partial, 0, { type: 'error', code: 'bad_reply', message: '模型只输出了工具调用' });
+  assert.equal(rb.messages[0].content, '');
+  assert.equal(rb.messages[0].errorCode, 'bad_reply');
+  const rt = chat.applyChatEvent(partial, 0, { type: 'error', code: 'timeout', message: '超时' });
+  assert.equal(rt.messages[0].content, 'invest---screen_products(bucket="R2")');
+});
+
 test('markdown table events use first-column label and neutral cell colors', () => {
   const ev = {
     type: 'table',

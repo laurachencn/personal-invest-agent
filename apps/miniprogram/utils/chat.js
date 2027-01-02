@@ -140,6 +140,8 @@ function applyChatEvent(messages, assistantIndex, ev) {
     return { messages: list, status: '' };
   }
   if (ev.type === 'error') {
+    // bad_reply：已流式显示的只是模型把工具调用写成的残片，丢掉，只留错误与重试
+    if (ev.code === 'bad_reply') msg.content = '';
     msg.pending = false;
     msg.error = ev.message || '请求失败';
     msg.errorCode = ev.code || 'error';

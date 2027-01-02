@@ -6,7 +6,7 @@
 
 ---
 
-## 当前状态：P1「问一问」已合入 main（PR #2）；v0.5.2/v0.5.3 已合入（PR #3/#4）；v0.5.3+v0.5.4+v0.5.5（多图对比 + 悬浮入口 + 断线续传/重试 + 换仓候选表 + 按住语音）在 PR #5
+## 当前状态：P1「问一问」已合入 main（PR #2）；v0.5.2/v0.5.3 已合入（PR #3/#4）；v0.5.3–v0.5.6（多图对比 + 悬浮入口 + 断线续传/重试 + 换仓候选表 + 按住语音 + 16k 上下文修复）在 PR #5
 
 P0（v0.1–0.4）已完成并合入 main（PR #1）：U1 穿透体检 + 四渠道货架安全系数排名 + 换仓建议双端 + 小程序体验版。P1（v0.5.0–0.5.3）在 Web 与小程序提供本地 `chat-server`（Starlette SSE）+ ms-agent 驱动本地 Ollama，模型只通过 10 个只读 MCP 工具读快照回答；「问一问」入口为右下角固定悬浮小图标（不占 tab）。
 
@@ -14,6 +14,7 @@ P0（v0.1–0.4）已完成并合入 main（PR #1）：U1 穿透体检 + 四渠�
 - **v0.5.3 增量（PR #5）**：多图上传（最多 9 张，逐张本地 OCR、缩略条可移除）；多产品自动走 `compare_holdings`，服务端以**原生阶段收益对比表**展示「产品｜1个月｜3个月｜6个月｜12个月」（图中产品 vs 推荐候选），正文只留短结论；浦发代销代码可匹配兴银官网同款份额补齐阶段收益；「问一问」改为独立悬浮入口。
 - **v0.5.4 增量（同一分支 `feat/p1.1-multi-compare`，PR #5）**：真机实测修复——① **可续传回合**：流式请求带 `turn_id` + `since`，服务端后台独立跑完整轮并缓存带 `seq` 的事件，iOS 微信 `request:fail interrupted` 后自动重连续传、**不重跑模型**；② 错误气泡「重试」按钮 / 输入「重试」重发上一轮（含附件），裸工具调用 JSON（如 `{"name":"get_gaps","parameters":{}}`）被识别为 `bad_reply` 不写历史；③ 非对比回答的 Markdown 竖线表转成原生表格卡（`kind: markdown`）。
 - **v0.5.5 增量（同一分支 `feat/p1.1-multi-compare`，PR #5）**：① **换仓替代候选原生表**（`table kind:"advice"`）：每个候选一行（产品 / 年化收益率 / 期限 / 申购状态），年化收益率优先近 1 年、缺失按 3/6/1 月复利折算，**不显示净值与费率**；提示词禁止竖线拼行。② **按住语音输入**（与元宝一致的拇指交互）：按住麦克风说话 → 松手 `POST /api/asr` → 本机 `faster-whisper` 转文字 → 填入输入框（可编辑、不自动发送）；上滑取消 / 快速轻点免提 / 60 s 上限。③ 文档 / 设计图同步守卫测试 + PR 模板。
+- **v0.5.6 增量（同一分支 `feat/p1.1-multi-compare`，PR #5）**：修「3 张截图提问只回一行 `invest---screen_products(bucket="R2", limit=10)`」——根因是 Ollama 默认 `num_ctx=4096`，系统提示 + 10 个工具 schema + 3 张截图 OCR ≈ 4660 tokens 被 Ollama 静默截断（`server.log`: `truncating input prompt limit=2050 prompt=4660`），模型丢失工具模板后把工具调用写成了正文。修复：① 新增 `config/Modelfile.llama3.1-16k`（`num_ctx 16384`），`ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k`，`agent.yaml` 默认模型改为 `llama3.1:8b-16k`；② `looks_like_tool_call_only` 同步识别纯文本伪工具调用 → 可重试 `bad_reply` 不写历史；③ 两端收到 `bad_reply` 时丢弃已流式残片，只留提示与重试。
 - **文字输入**（主路径）+ **产品截图摄入（U-C1）** + **语音输入（v0.5.5）**：截图在本机 macOS Vision OCR 后回显摘要（代码 / 持有天数 / 金额），单张试换仓体检、多张做阶段收益对比；图片不落盘、不上传。语音在本机 faster-whisper 转写（模型 `local/asr_models/whisper-small`，gitignored），音频不落盘、不上传云端。ms-agent 本身只有 TTS 工具（`ms_agent.tools.audio_generator`，走微软 `edge-tts` 云端），无 ASR / voice agent，故语音输入为自建本机 ASR。
 - **服务观测**：`chat-server` 启动后打开 `http://127.0.0.1:8787/metrics`（研究台「问一问」底部「服务观测 →」同入口），看轮次/成功率/延迟 P50·P95/首字/工具/Token/错误码与最近 40 轮。
 - 规格、delivery checklist、wire protocol、运行与限制见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。
@@ -149,8 +150,12 @@ open apps/web/index.html
 ### 与 Agent 对话（ms-agent + 本地 Ollama · P1「问一问」）
 
 ```bash
-# 确保 ollama serve 已运行，且已 pull 模型（默认 agent.yaml 使用 llama3.1:8b）
+# 确保 ollama serve 已运行，且已 pull 基础模型（agent.yaml 默认使用 llama3.1:8b-16k）
 ollama pull llama3.1:8b
+# 必须派生 16k 上下文模型：默认 num_ctx=4096 会把多截图 / 长对话的提示词静默截断
+# （server.log: "truncating input prompt"，表现为只回一行伪工具调用，见 docs/03-CHAT-AGENT.md 5.8）
+ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k
+ollama ps   # 确认 llama3.1:8b-16k 的 CONTEXT 为 16384（GPU 常驻约 6.9 GB）
 
 # A. 本地对话服务（Web / 小程序「问一问」后端）：SSE 流式
 .venv/bin/invest-agent chat-server --port 8787 --data-dir local/live_demo
@@ -170,7 +175,7 @@ ollama pull llama3.1:8b
 - `chat` / `chat-server` 直接进程内驱动 ms-agent（`AgentLoader` + event sink），**不**走 `ms-agent run --query` 子进程；`session_log` / `compaction` 已关闭，多轮历史由 chat 引擎显式拼 `Message`（最多 6 轮）。
 - 后端通过 MCP server（stdio）读快照；`--data-dir <绝对路径>` 会透传给 MCP 子进程（`tools.invest.args` 追加 `--data-dir`，`mcp_server.main()` 解析后设 `INVEST_AGENT_HOME`）。不传时默认 `local/`。
 - 可用工具（10 个只读）：`get_portfolio_overview`、`list_holdings`、`get_gaps`、`screen_products`、`lookup_product`、`get_lookthrough`、`advise_holding(product, held_days, amount_cny?)`（也支持浦发代销代码）、**`compare_holdings(products, held_days?, amount_cny?, limit?)`**（多产品阶段收益对比；只比较用户本次提供的产品，不读取也不假设实际持仓）、**`get_holding_advice(product?)`**、**`get_wealth_ranking(risk_level?, tenor?, channel?, limit?)`**。
-- 实测 **llama3.1:8b** 工具调用最稳，回答里的数字均来自工具返回；`qwen2.5:7b-instruct` 在复杂长问句下会漏工具调用，仅在简化提问时可用，故默认用 llama3.1:8b。
+- 实测 **llama3.1:8b** 工具调用最稳，回答里的数字均来自工具返回；`qwen2.5:7b-instruct` 在复杂长问句下会漏工具调用，仅在简化提问时可用，故默认用 llama3.1 系列的 `llama3.1:8b-16k`（`llama3.1:8b` + `num_ctx 16384` 的派生模型；换其它模型需自带 ≥16k 上下文）。`agent.yaml` 每轮读取，改 `llm.model` 不需要重启 `chat-server`。
 - 回答质量仍受 7B 模型限制：结论可能漏掉部分档位或 as_of 行；以网页/小程序与 CLI 的确定性输出为准，模型只做自然语言转述。
 - 接口契约（SSE 事件 / 错误码 / 建议问题 / 测试 / 已知限制）全部见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。截图走 `POST /api/screenshot`（base64 → 本机 OCR → `text` + `code_hint` / `held_days` / `amount_cny`）；`POST /api/chat` 支持 `attachments: [{text}]`（最多 9 张、单张 ≤1500 字、合计 ≤9000 字；兼容旧 `attachment_text`），`message` 为空时自动补默认提问，并在提示词侧注入 `[OCR 结构化字段]`；多产品对比返回 `table` 事件（`kind=return_compare`）与 `done.tables`。
 - 调试：`INVEST_CHAT_DEBUG=1` 打印 ms-agent 详细日志；超时/忙/错误分别见 SSE `error.code` = `timeout|busy|upstream|empty|bad_request`。

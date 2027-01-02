@@ -16,7 +16,7 @@
 
   <rect width="1200" height="800" fill="#f4f6fb"/>
   <text x="40" y="42" font-size="22" font-weight="700" fill="#1f2329">问一问 · 架构与数据流</text>
-  <text x="40" y="64" font-size="12.5" fill="#6b7280">本地优先 · v0.5.5 · 文字 / 截图 / 语音三通道 · 图片只在本机 OCR、语音只在本机转写，对话不落盘 · 实线 = 请求 / 数据</text>
+  <text x="40" y="64" font-size="12.5" fill="#6b7280">本地优先 · v0.5.6 · 文字 / 截图 / 语音三通道 · 图片只在本机 OCR、语音只在本机转写，对话不落盘 · 实线 = 请求 / 数据</text>
 
   <!-- ============ Clients ============ -->
   <g filter="url(#shadow)">
@@ -140,7 +140,7 @@
   <text x="960" y="118" font-size="13" font-weight="700" fill="#1f2329">ms-agent LLMAgent</text>
   <text x="960" y="140" font-size="11" fill="#4b5563">LLM：Ollama（本地）</text>
   <text x="960" y="157" font-size="10.5" fill="#6b7280">http://127.0.0.1:11434/v1</text>
-  <text x="960" y="178" font-size="11" fill="#4b5563">默认 llama3.1:8b（--model 可换）</text>
+  <text x="960" y="178" font-size="11" fill="#4b5563">默认 llama3.1:8b-16k（16k ctx）</text>
   <text x="960" y="198" font-size="11" fill="#4b5563">max_chat_round: 8（有界）</text>
   <text x="960" y="222" font-size="10.5" fill="#9a6700">CPU 实测：单轮 30–110 s</text>
   <text x="960" y="242" font-size="10.5" fill="#8a9099">event: tool_call_started / completed,</text>

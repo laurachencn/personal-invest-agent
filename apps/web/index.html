@@ -979,6 +979,8 @@ function chatApplyEvent(a, ev, status){
     if (status) status.textContent = '';
     return true;
   } else if (ev.type === 'error') {
+    // bad_reply：已流式显示的只是模型把工具调用写成的残片，丢掉，只留提示与重试
+    if (ev.code === 'bad_reply') a.body.textContent = '';
     a.body.textContent += (a.body.textContent ? '\n' : '') + '⚠ ' + (ev.message || '请求失败');
     a.row.classList.add('error');
     attachChatRetryButton(a);
