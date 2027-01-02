@@ -170,6 +170,7 @@ Page({
   clearChat() {
     if (this.data.chatSending) return;
     const old = this.data.chatSessionId;
+    this._lastAttempt = null;
     this.setData({
       chatMessages: [],
       chatInput: '',
@@ -304,10 +305,15 @@ Page({
       wx.showToast({ title: '最多 500 字', icon: 'none' });
       return;
     }
+    // “重试/再试一次”单独发送时，重发上一轮问题（含截图），不要把「重试」两个字丢给模型
+    if (!atts.length && chatUtil.isRetryText(rawText)) {
+      if (this._lastAttempt) { this.retryLastChat(); return; }
+      wx.showToast({ title: '没有可重试的上一次提问', icon: 'none' });
+      return;
+    }
     const text = rawText || (atts.length > 1
       ? '我发了 ' + atts.length + ' 张产品截图，请识别并对比它们的阶段收益。'
       : '我发了一张产品截图，请识别是什么产品，并帮我看看。');
-    const self = this;
     const sid = this.data.chatSessionId || chatUtil.newSessionId();
     const now = Date.now();
     const aid = 'a' + now;
@@ -329,72 +335,144 @@ Page({
       chatSessionId: sid,
       chatScrollInto: 'msg-' + aid
     });
+    const att = {
+      idx: idx,
+      sessionId: sid,
+      rawText: rawText,
+      atts: atts,
+      payload: chatUtil.buildChatPayload(rawText, sid, atts.map(function (a) { return a.text; })),
+      turnId: chatUtil.newTurnId(),
+      lastSeq: 0
+    };
+    this._lastAttempt = att;
+    this.startChatStream(att);
+  },
 
-    let finished = false;
-    let buf = '';
+  // 流式接收一条回答，断线自动续传：每次请求带 turn_id + since=<已收到的最大 seq>；
+  // 服务端把这一轮与 HTTP 连接解耦并缓存事件，所以 iOS 的 request:fail interrupted
+  // 只会触发重连补发缺失事件，不会重跑模型。
+  startChatStream(att) {
+    const self = this;
     const base = this.chatBase();
-    const decoder = chatUtil.createUtf8Decoder();
+    const MAX_RECONNECTS = 3;
+    const BACKOFF_MS = [500, 1500, 3000];
+    let attempt = 0;
+    let finished = false;
 
     function applyEvent(ev) {
       if (finished) return;
-      if (ev.type === 'done' || ev.type === 'error') finished = true;
-      self.applyChatEvent(idx, ev);
+      if (typeof ev.seq === 'number' && ev.seq > att.lastSeq) att.lastSeq = ev.seq;
+      if (ev.type === 'done' || ev.type === 'error') {
+        finished = true;
+        if (ev.type === 'error') {
+          // 服务端错误（超时/工具 JSON 泄漏等）已结束本轮：手动重试应开启新一轮
+          att.turnId = chatUtil.newTurnId();
+          att.lastSeq = 0;
+        }
+      }
+      self.applyChatEvent(att.idx, ev);
     }
 
-    function consumeText(txt) {
-      const parsed = chatUtil.parseSseBuffer(buf, txt);
-      buf = parsed.rest;
-      parsed.events.forEach(applyEvent);
-    }
-
-    function failWith(message, code) {
-      if (finished) return;
+    function showError(message, code) {
       applyEvent({ type: 'error', code: code || 'network', message: message });
     }
 
     function networkHint(err) {
       const detail = err && err.errMsg ? err.errMsg : '';
       if (/interrupt|timeout|timed out/i.test(detail)) {
-        return '连接被中断（' + detail + '）：模型可能还在生成；手机切后台/锁屏也会断开。请保持小程序在前台、屏幕常亮后重试（地址 ' + base + '）。';
+        return '连接被中断（' + detail + '）。';
       }
-      return '连接失败' + (detail ? '（' + detail + '）' : '') + '：请确认电脑端已运行 invest-agent chat-server（地址 ' + base + '），模拟器勾选“不校验合法域名”，真机需同一 Wi-Fi 且 config.js 为电脑局域网 IP';
+      return '连接失败' + (detail ? '（' + detail + '）' : '') + '：请确认电脑端已运行 invest-agent chat-server（地址 ' + base + '），模拟器勾选“不校验合法域名”，真机需同一 Wi-Fi 且 config.js 为电脑局域网 IP。';
     }
 
-    let task;
-    try {
-      task = wx.request({
-        url: base + '/api/chat',
-        method: 'POST',
-        timeout: 200000,
-        enableChunked: true,
-        header: { 'content-type': 'application/json', 'Accept': 'text/event-stream' },
-        data: chatUtil.buildChatPayload(rawText, sid, atts.map(function (a) { return a.text; })),
-        success: function (res) {
-          if (res.statusCode !== 200) {
-            let msg = '服务返回 ' + res.statusCode;
-            if (res.data && res.data.error) msg = res.data.error;
-            failWith(msg, 'http_' + res.statusCode);
-            return;
-          }
-          if (!finished) {
-            if (typeof res.data === 'string') consumeText(res.data);
-            else if (res.data instanceof ArrayBuffer) consumeText(chatUtil.createUtf8Decoder().decode(res.data));
-            if (!finished) failWith('服务未返回完整结果，请重试', 'incomplete');
-          }
-        },
-        fail: function (err) { failWith(networkHint(err), 'network'); }
-      });
-    } catch (err) {
-      failWith('无法发起请求：' + (err && err.message ? err.message : String(err)), 'network');
+    function reconnect(reason) {
+      if (finished) return;
+      if (attempt >= MAX_RECONNECTS) {
+        showError(reason + '已自动重连 ' + MAX_RECONNECTS + ' 次仍未完成。本轮进度保存在本地服务端，点「重试」可接着取回结果，不会重新生成。', 'network');
+        return;
+      }
+      const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)];
+      attempt += 1;
+      self.setData({ chatStatus: '连接中断，正在自动重连（第 ' + attempt + '/' + MAX_RECONNECTS + ' 次，进度不会丢失）…' });
+      setTimeout(connect, delay);
+    }
+
+    function connect() {
+      if (finished) return;
+      let buf = '';
+      const decoder = chatUtil.createUtf8Decoder();
+      function consume(txt) {
+        const parsed = chatUtil.parseSseBuffer(buf, txt);
+        buf = parsed.rest;
+        parsed.events.forEach(applyEvent);
+      }
+      const body = Object.assign({}, att.payload, { turn_id: att.turnId, since: att.lastSeq });
+      let task;
+      try {
+        task = wx.request({
+          url: base + '/api/chat',
+          method: 'POST',
+          timeout: 200000,
+          enableChunked: true,
+          header: { 'content-type': 'application/json', 'Accept': 'text/event-stream' },
+          data: body,
+          success: function (res) {
+            if (finished) return;
+            if (res.statusCode !== 200) {
+              let msg = '服务返回 ' + res.statusCode;
+              if (res.data && res.data.error) msg = res.data.error;
+              showError(msg, 'http_' + res.statusCode);
+              return;
+            }
+            if (typeof res.data === 'string') consume(res.data);
+            else if (res.data instanceof ArrayBuffer) consume(chatUtil.createUtf8Decoder().decode(res.data));
+            if (finished) return;
+            // 200 但没等到 done/error：多半是连接中途被掐断，继续续传
+            reconnect('');
+          },
+          fail: function (err) { if (!finished) reconnect(networkHint(err)); }
+        });
+      } catch (err) {
+        showError('无法发起请求：' + (err && err.message ? err.message : String(err)), 'network');
+        return;
+      }
+      if (task && typeof task.onChunkReceived === 'function') {
+        task.onChunkReceived(function (res) {
+          if (!res || !res.data) return;
+          const txt = decoder.decode(res.data);
+          if (txt) consume(txt);
+        });
+      }
+    }
+    connect();
+  },
+
+  retryLastChat(e) {
+    if (this.data.chatSending) return;
+    const att = this._lastAttempt;
+    if (!att) return;
+    const ds = (e && e.currentTarget && e.currentTarget.dataset) || {};
+    if (ds.idx !== undefined && ds.idx !== null && ds.idx !== '' && Number(ds.idx) !== att.idx) {
+      wx.showToast({ title: '只能重试最近一次提问', icon: 'none' });
       return;
     }
-    if (task && typeof task.onChunkReceived === 'function') {
-      task.onChunkReceived(function (res) {
-        if (!res || !res.data) return;
-        const txt = decoder.decode(res.data);
-        if (txt) consumeText(txt);
-      });
+    if (!att.turnId) {
+      att.turnId = chatUtil.newTurnId();
+      att.lastSeq = 0;
     }
+    const msgs = this.data.chatMessages.slice();
+    const old = msgs[att.idx];
+    if (!old) return;
+    msgs[att.idx] = Object.assign({}, old, {
+      content: '', tools: [], tables: [], pending: true, error: '', errorCode: '', retryable: false
+    });
+    this.setData({
+      chatMessages: msgs,
+      chatSending: true,
+      chatStatus: '正在重新连接上一轮…',
+      chatScrollInto: 'msg-' + old.id
+    });
+    this.startChatStream(att);
   },
 
   buildView() {

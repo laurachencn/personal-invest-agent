@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.4] - 2027-01-02
+
+### Added
+- **可续传回合（resumable turns）**：`POST /api/chat` 流式请求新增 `turn_id` 与 `since`（上次收到的最大 `seq`）。服务端把一轮生成放进后台任务、与 HTTP 连接解耦，事件序列带连续 `seq` 缓存在内存（`TurnRegistry`，12 轮 / TTL 300 s）；移动端断线后用同一 `turn_id` + `since` 重连，只补发缺失事件，**不重跑模型**。所有 SSE 事件新增 `seq` 字段；`/api/health.features.resumable_turns`。
+- **两端自动重连 + 手动重试**：小程序与网页在传输中断时自动重连 3 次（500 / 1500 / 3000 ms 退避，沿用同一 `turn_id` + `since`）；重连仍失败则在错误气泡显示「重试」按钮（`/api/chat` 仍可用原 payload 续传），输入框单独发送「重试 / 再试一次 / retry」也会映射为重发上一轮（含截图），不再把「重试」两个字交给模型。
+- **非对比回答的管道表 → 原生表格**：`chat/tables.py:extract_markdown_tables` 从正文提取 Markdown 管道表（如 `get_gaps` 的缺口表/候选表），转为 `{"type":"table","kind":"markdown",...}` 事件（首列取表头标签，`nameLabel`；数值不套用红绿涨跌色），并从正文剥离；两端渲染器支持通用列数与无 role 行。
+- 新增 `features.resumable_turns`；`engine.looks_like_tool_call_only` 检测整条回复为裸工具调用 JSON；`utils/chat.js` 新增 `newTurnId` / `isRetryText`，`applyChatEvent` 错误事件标记 `retryable`。
+
+### Fixed
+- **真机「连接被中断（request:fail interrupted）」丢结果**：此前连接一断服务端就把整轮生成取消（遥测 `status: cancelled`、`tables: 0`），用户重试要重新等 60–90 s。现在断线不影响后台继续生成，重连即取回进度与最终表格；遥测记录的是真实完成状态而非 `cancelled`。
+- **裸工具调用 JSON 泄漏**：7B 在无上下文短消息（如单独输入「重试」）时会输出 `{"name": "get_gaps", "parameters": {}}` 当作回答并写入会话历史，污染后续对话。现在服务端识别后返回可重试错误 `bad_reply`（提示把问题问具体），不写入历史；前端错误气泡提供「重试」按钮。
+- **18:02 真机截图中的原始竖线表**：`get_gaps` 等非 `compare_holdings` 回答不再显示 `| --- |` 文本，而是原生表格卡。
+- 版本号 0.5.4；测试：全量 188 passed（新增 `tests/test_tables.py` 2 个、`tests/test_chat.py` 6 个、`tests/js/chat_utils.test.mjs` 3 个）。
+
 ## [0.5.3] - 2027-01-02
 
 ### Added

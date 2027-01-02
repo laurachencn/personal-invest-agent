@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from invest_agent.chat.tables import build_compare_table, fmt_pct, strip_pipe_tables, trim_reply_for_table
+from invest_agent.chat.tables import (
+    build_compare_table,
+    extract_markdown_tables,
+    fmt_pct,
+    strip_pipe_tables,
+    trim_reply_for_table,
+)
 
 
 def _payload():
@@ -138,3 +144,51 @@ def test_strip_pipe_tables():
     assert strip_pipe_tables(prose) == prose
     # separator lines always dropped
     assert "---" not in strip_pipe_tables("a\n| --- | --- |\nb")
+
+
+def test_extract_markdown_tables_from_get_gaps_reply():
+    # shape of the real 7B reply from the 18:02 device test
+    text = (
+        "结论：低配 R3 档位缺口 15.24% as_of 2026-12-31。\n\n"
+        "缺口：\n\n"
+        "| 目标% | 当前% | 缺口pp | 状态 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 25.0 | 9.76 | 15.24 | 低配 |\n\n"
+        "候选：\n\n"
+        "| 名称(代码) | 类型 | 1M | 3M |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 恒盈A(9K1) | 理财 | +0.30% | +1.20% |\n"
+        "| 恒盈B(9K2) | 理财 | +0.10% | — |\n"
+    )
+    prose, tables = extract_markdown_tables(text)
+    assert "|" not in prose and "---" not in prose
+    assert "结论：低配 R3 档位缺口 15.24% as_of 2026-12-31。" in prose
+    assert "缺口：" not in prose and "候选：" not in prose  # headings became table titles
+    assert len(tables) == 2
+    t1, t2 = tables
+    assert t1["type"] == "table" and t1["kind"] == "markdown" and t1["id"] == "m1"
+    assert t1["title"] == "缺口"
+    assert [c["label"] for c in t1["columns"]] == ["目标%", "当前%", "缺口pp", "状态"]
+    assert [c["key"] for c in t1["columns"]] == ["name", "c1", "c2", "c3"]
+    row = t1["groups"][0]["rows"][0]
+    assert row["name"] == "25.0" and row["c1"] == "9.76" and row["c2"] == "15.24" and row["c3"] == "低配"
+    assert row["role"] == "" and row["highlight"] is False
+    assert t2["id"] == "m2" and t2["title"] == "候选"
+    assert len(t2["groups"][0]["rows"]) == 2
+    assert t2["groups"][0]["rows"][1]["c3"] == "—"
+
+
+def test_extract_markdown_tables_no_table_passthrough_and_edge_cases():
+    plain = "结论：一切正常。\n* 无表格"
+    assert extract_markdown_tables(plain) == (plain, [])
+    # table without outer pipes
+    text = "a | b\n--- | ---\n1 | 2"
+    prose, tables = extract_markdown_tables(text)
+    assert prose == "" and len(tables) == 1
+    assert tables[0]["title"] == "数据表"
+    assert tables[0]["groups"][0]["rows"][0]["c1"] == "2"
+    # short row is padded with "—"
+    text2 = "| X | Y | Z |\n| --- | --- | --- |\n| only |"
+    _, tables2 = extract_markdown_tables(text2)
+    row2 = tables2[0]["groups"][0]["rows"][0]
+    assert row2["name"] == "only" and row2["c1"] == "—" and row2["c2"] == "—"

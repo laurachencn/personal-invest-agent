@@ -828,3 +828,125 @@ def test_health_reports_multi_and_native_tables():
     assert h["limits"]["max_total_attachment_chars"] == MAX_TOTAL_ATTACHMENT_CHARS
     assert h["features"]["multi_screenshot"] is True
     assert h["features"]["native_tables"] is True
+    assert h["features"]["resumable_turns"] is True
+
+
+# --------------------------------------------------------------------------- robustness (v0.5.4)
+
+
+def test_looks_like_tool_call_only():
+    from invest_agent.chat.engine import looks_like_tool_call_only
+
+    assert looks_like_tool_call_only('{"name": "get_gaps", "parameters": {}}')
+    assert looks_like_tool_call_only('```json\n{"name": "get_gaps", "arguments": {}}\n```')
+    assert looks_like_tool_call_only('[{"name": "a", "parameters": {}}]')
+    assert not looks_like_tool_call_only('结论：{"name": "x", "parameters": {}}')
+    assert not looks_like_tool_call_only('{"name": "x"}')
+    assert not looks_like_tool_call_only('{"a": 1}')
+    assert not looks_like_tool_call_only("正常回答")
+    assert not looks_like_tool_call_only("")
+
+
+def test_engine_bare_tool_call_json_is_retryable_error_and_not_saved():
+    events = [{"type": "delta", "text": '{"name": "get_gaps", "parameters": {}}'}]
+    eng = make_engine(FakeBackend(events))
+    evs = asyncio.run(_collect(eng, "重试", "s-leak"))
+    assert evs[-1]["type"] == "error"
+    assert evs[-1]["code"] == "bad_reply"
+    assert "工具调用" in evs[-1]["message"]
+    assert eng.store.history("s-leak") == []
+
+
+def test_engine_converts_pipe_table_to_native_table_without_tool_table():
+    reply = (
+        "结论：低配 R3 档位缺口 15.24%。\n\n"
+        "缺口：\n\n"
+        "| 目标% | 当前% | 缺口pp | 状态 |\n"
+        "| --- | --- | --- | --- |\n"
+        "| 25.0 | 9.76 | 15.24 | 低配 |"
+    )
+    eng = make_engine(FakeBackend([{"type": "delta", "text": reply}]))
+    evs = asyncio.run(_collect(eng, "缺口？", "s-md"))
+    kinds = [e["type"] for e in evs]
+    assert "table" in kinds and kinds[-1] == "done"
+    tbl = evs[kinds.index("table")]
+    assert tbl["kind"] == "markdown" and tbl["title"] == "缺口"
+    assert [c["label"] for c in tbl["columns"]] == ["目标%", "当前%", "缺口pp", "状态"]
+    done = evs[-1]
+    assert len(done["tables"]) == 1
+    assert "|" not in done["reply"] and "结论" in done["reply"]
+    # history stores the stripped prose, not the raw pipe table
+    hist = eng.store.history("s-md")
+    assert "|" not in hist[-1]["content"]
+
+
+def test_stream_events_have_seq_and_resume_replays_without_rerun():
+    backend = FakeBackend()
+    client, _ = _client(make_engine(backend))
+    body = {"message": "我持仓里有哪些银行理财？", "session_id": "s-res", "stream": True, "turn_id": "tResumeA"}
+    r = client.post("/api/chat", json=body)
+    assert r.status_code == 200
+    evs = parse_sse(r.text)
+    assert [e["seq"] for e in evs] == list(range(1, len(evs) + 1))
+    assert evs[-1]["type"] == "done"
+    assert len(backend.calls) == 1
+
+    # reattach with since=2 -> only events after seq 2, model is NOT run again
+    r2 = client.post("/api/chat", json={**body, "since": 2})
+    assert r2.status_code == 200
+    evs2 = parse_sse(r2.text)
+    assert [e["seq"] for e in evs2] == list(range(3, len(evs) + 1))
+    assert evs2[-1]["type"] == "done" and evs2[-1]["reply"] == "你有 2 只银行理财。"
+    assert len(backend.calls) == 1
+
+    # since=0 replays the whole cached turn again
+    evs3 = parse_sse(client.post("/api/chat", json=body).text)
+    assert evs3[0]["seq"] == 1 and len(evs3) == len(evs)
+    assert len(backend.calls) == 1
+
+    # a brand-new turn_id ignores a stale `since` (starts at seq 1)
+    evs4 = parse_sse(client.post("/api/chat", json={**body, "turn_id": "tFreshB", "since": 5}).text)
+    assert evs4[0]["seq"] == 1 and evs4[-1]["type"] == "done"
+    assert len(backend.calls) == 2
+
+
+def test_turn_job_resume_after_consumer_disconnect():
+    from invest_agent.chat.server import TurnJob, _run_turn, job_events
+
+    async def run():
+        lock = asyncio.Lock()
+        await lock.acquire()
+        job = TurnJob("tDetach")
+
+        async def events():
+            yield {"type": "start", "session_id": "s"}
+            await asyncio.sleep(0.05)
+            yield {"type": "delta", "text": "a"}
+            await asyncio.sleep(0.05)
+            yield {"type": "delta", "text": "b"}
+            yield {"type": "done", "reply": "ab", "session_id": "s", "tools": [], "tables": [], "meta": {}, "usage": {}}
+
+        producer = asyncio.create_task(_run_turn(job, events(), lock))
+        it = job_events(job, 0)
+        first = await anext(it)
+        assert first["type"] == "start" and first["seq"] == 1
+        await it.aclose()  # client disconnects mid-stream
+        await asyncio.wait_for(producer, timeout=2)
+        assert job.done and not lock.locked()
+        assert [e["type"] for e in job.events] == ["start", "delta", "delta", "done"]
+
+        resumed = [e async for e in job_events(job, 1)]
+        assert [e["seq"] for e in resumed] == [2, 3, 4]
+        assert resumed[-1]["type"] == "done" and resumed[-1]["reply"] == "ab"
+
+    asyncio.run(run())
+
+
+def test_chat_stream_with_error_event_keeps_seq():
+    eng = make_engine(FakeBackend([{"type": "error", "message": "Ollama 不可达"}]))
+    client, app = _client(eng)
+    r = client.post("/api/chat", json={"message": "q", "stream": True, "turn_id": "tErr1"})
+    evs = parse_sse(r.text)
+    assert evs[-1]["type"] == "error" and evs[-1]["seq"] == len(evs)
+    job = app.state.turns.get("tErr1")
+    assert job is not None and job.done and not app.state.turn_lock.locked()

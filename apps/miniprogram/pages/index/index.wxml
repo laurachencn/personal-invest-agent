@@ -262,12 +262,12 @@
                   <view class="cmp-gsub" wx:if="{{g.subtitle}}">{{g.subtitle}}</view>
                   <view class="cmp-table">
                     <view class="cmp-row cmp-head">
-                      <view class="cmp-c-name">产品</view>
+                      <view class="cmp-c-name">{{tbl.nameLabel}}</view>
                       <view class="cmp-c-val" wx:for="{{tbl.headers}}" wx:for-item="h" wx:key="key">{{h.label}}</view>
                     </view>
                     <view class="cmp-row {{r.highlight ? 'cmp-hl' : ''}}" wx:for="{{g.rows}}" wx:for-item="r" wx:key="name">
                       <view class="cmp-c-name">
-                        <view class="cmp-role {{r.highlight ? 'role-self' : 'role-alt'}}">{{r.role}}</view>
+                        <view class="cmp-role {{r.highlight ? 'role-self' : 'role-alt'}}" wx:if="{{r.role}}">{{r.role}}</view>
                         <view class="cmp-pname">{{r.name}}</view>
                         <view class="cmp-pcode" wx:if="{{r.code}}">{{r.code}}</view>
                       </view>
@@ -282,7 +282,10 @@
             </view>
             <text class="msg-text" wx:if="{{item.content}}" user-select="true">{{item.content}}</text>
             <view class="msg-pending" wx:if="{{item.pending && !item.content && item.tables.length == 0}}">思考中，正在查本地数据…</view>
-            <view class="msg-error" wx:if="{{item.error}}">{{item.error}}</view>
+            <view class="msg-error" wx:if="{{item.error}}">
+              <text class="msg-error-text">{{item.error}}</text>
+              <view class="msg-retry" wx:if="{{item.retryable}}" data-idx="{{index}}" bindtap="retryLastChat">重试</view>
+            </view>
           </view>
         </view>
       </scroll-view>

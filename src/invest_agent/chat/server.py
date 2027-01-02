@@ -18,6 +18,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+import time
+import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -57,6 +60,13 @@ SSE_HEADERS = {
     "X-Accel-Buffering": "no",
     "Connection": "keep-alive",
 }
+# Resumable turns: a streaming request's turn runs detached from the HTTP
+# connection, so an iOS WeChat `request:fail interrupted` can reattach with
+# `turn_id` + `since=<last seq>` and get the remaining events without re-running
+# the model.
+TURN_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+TURN_TTL_S = 300.0
+MAX_CACHED_TURNS = 12
 
 
 def _engine(request: Request) -> ChatEngine:
@@ -84,6 +94,7 @@ async def health(request: Request) -> JSONResponse:
                 "screenshot_max_bytes": MAX_IMAGE_BYTES,
                 "multi_screenshot": True,
                 "native_tables": True,
+                "resumable_turns": True,
                 "sse_heartbeat_s": float(getattr(request.app.state, "heartbeat_s", HEARTBEAT_S)),
                 "metrics_endpoint": "/api/metrics",
             },
@@ -151,6 +162,116 @@ async def stream_with_heartbeat(
                 pass
 
 
+def sanitize_turn_id(value: Any) -> str:
+    if isinstance(value, str) and TURN_ID_RE.match(value.strip()):
+        return value.strip()
+    return "t" + uuid.uuid4().hex[:16]
+
+
+class TurnJob:
+    """One chat turn decoupled from the HTTP connection that started it."""
+
+    def __init__(self, turn_id: str) -> None:
+        self.turn_id = turn_id
+        self.events: list[dict[str, Any]] = []
+        self.done = False
+        self.created = time.monotonic()
+        self.updated = self.created
+        self.task: asyncio.Task[Any] | None = None
+        self._waiters: set[asyncio.Queue[dict[str, Any] | None]] = set()
+
+    def publish(self, ev: dict[str, Any]) -> None:
+        item = dict(ev)
+        item["seq"] = len(self.events) + 1
+        self.events.append(item)
+        self.updated = time.monotonic()
+        for q in list(self._waiters):
+            q.put_nowait(item)
+        if item.get("type") in ("done", "error"):
+            self.finish()
+
+    def finish(self) -> None:
+        if self.done:
+            return
+        self.done = True
+        for q in list(self._waiters):
+            q.put_nowait(None)
+
+
+class TurnRegistry:
+    """Bounded in-memory cache of recent turn jobs (TTL based purge)."""
+
+    def __init__(self, *, max_jobs: int = MAX_CACHED_TURNS, ttl_s: float = TURN_TTL_S) -> None:
+        self._jobs: dict[str, TurnJob] = {}
+        self._max_jobs = max_jobs
+        self._ttl_s = ttl_s
+
+    def get(self, turn_id: str) -> TurnJob | None:
+        return self._jobs.get(turn_id) if turn_id else None
+
+    def create(self, turn_id: str) -> TurnJob:
+        self._purge()
+        job = TurnJob(turn_id)
+        self._jobs[turn_id] = job
+        while len(self._jobs) > self._max_jobs:
+            finished = sorted((j.updated, tid) for tid, j in self._jobs.items() if j.done)
+            pool = finished or sorted((j.created, tid) for tid, j in self._jobs.items())
+            self._jobs.pop(pool[0][1], None)
+        return job
+
+    def _purge(self) -> None:
+        now = time.monotonic()
+        for tid, j in list(self._jobs.items()):
+            limit = self._ttl_s if j.done else self._ttl_s * 4
+            if now - j.updated > limit:
+                self._jobs.pop(tid, None)
+
+    def __len__(self) -> int:
+        return len(self._jobs)
+
+
+async def job_events(job: TurnJob, since: int = 0) -> AsyncIterator[dict[str, Any]]:
+    """Yield a job's events with ``seq > since``, then follow it live."""
+    q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+    job._waiters.add(q)
+    try:
+        last = max(0, min(int(since or 0), len(job.events)))
+        while True:
+            # seq is 1-based and contiguous: index ``last`` is the next event
+            while len(job.events) > last:
+                ev = job.events[last]
+                last = int(ev["seq"])
+                yield ev
+            if job.done:
+                return
+            await q.get()
+    finally:
+        job._waiters.discard(q)
+
+
+async def _run_turn(
+    job: TurnJob,
+    events: AsyncIterator[dict[str, Any]],
+    lock: asyncio.Lock,
+) -> None:
+    """Consume one engine turn into the job regardless of client connections."""
+    try:
+        async for ev in events:
+            job.publish(ev)
+    except asyncio.CancelledError:
+        job.publish({"type": "error", "code": "cancelled", "message": "服务正在停止，本轮已取消"})
+        raise
+    except Exception as e:  # noqa: BLE001
+        log.exception("turn producer failed")
+        job.publish({"type": "error", "code": "upstream", "message": f"服务异常：{str(e)[:200]}"})
+    finally:
+        job.finish()
+        try:
+            lock.release()
+        except RuntimeError:
+            pass
+
+
 async def metrics(request: Request) -> JSONResponse:
     tel: Telemetry = request.app.state.telemetry
     try:
@@ -200,13 +321,6 @@ async def chat(request: Request) -> Response:
 
     lock: asyncio.Lock = request.app.state.turn_lock
     wait_s = float(getattr(request.app.state, "lock_wait_s", LOCK_WAIT_S))
-    try:
-        await asyncio.wait_for(lock.acquire(), timeout=wait_s)
-    except TimeoutError:
-        return JSONResponse(
-            {"error": "当前有另一个提问正在生成，请稍候再试", "code": "busy", "session_id": session_id},
-            status_code=503,
-        )
 
     telemetry: Telemetry = request.app.state.telemetry
     model_name = str((engine.backend_info() or {}).get("model") or "")
@@ -223,7 +337,20 @@ async def chat(request: Request) -> Response:
             model=model_name,
         )
 
+    async def acquire_lock() -> JSONResponse | None:
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=wait_s)
+        except TimeoutError:
+            return JSONResponse(
+                {"error": "当前有另一个提问正在生成，请稍候再试", "code": "busy", "session_id": session_id},
+                status_code=503,
+            )
+        return None
+
     if not want_stream:
+        busy = await acquire_lock()
+        if busy is not None:
+            return busy
         events: list[dict[str, Any]] = []
         try:
             async for ev in tracked():
@@ -249,14 +376,30 @@ async def chat(request: Request) -> Response:
             }
         )
 
+    # Streaming: turns are resumable. A request with an existing ``turn_id``
+    # reattaches to that cached turn (replaying events after ``since``) instead
+    # of starting a new model run; a new ``turn_id`` starts a detached turn.
+    turn_id = sanitize_turn_id(body.get("turn_id"))
+    try:
+        since = max(0, int(body.get("since") or 0))
+    except (TypeError, ValueError):
+        since = 0
+    registry: TurnRegistry = request.app.state.turns
+    job = registry.get(turn_id)
+    if job is None:
+        busy = await acquire_lock()
+        if busy is not None:
+            return busy
+        job = registry.create(turn_id)
+        effective_since = 0
+        job.task = asyncio.create_task(_run_turn(job, tracked(), lock))
+    else:
+        effective_since = since
     heartbeat_s = float(getattr(request.app.state, "heartbeat_s", HEARTBEAT_S))
 
-    async def gen():
-        try:
-            async for frame in stream_with_heartbeat(tracked(), heartbeat_s=heartbeat_s):
-                yield frame
-        finally:
-            lock.release()
+    async def gen() -> AsyncIterator[str]:
+        async for frame in stream_with_heartbeat(job_events(job, effective_since), heartbeat_s=heartbeat_s):
+            yield frame
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -330,6 +473,7 @@ def create_app(
     app = Starlette(routes=routes)
     app.state.engine = engine
     app.state.turn_lock = asyncio.Lock()
+    app.state.turns = TurnRegistry()
     app.state.lock_wait_s = LOCK_WAIT_S
     app.state.web_index = web_index
     app.state.metrics_page = metrics_html

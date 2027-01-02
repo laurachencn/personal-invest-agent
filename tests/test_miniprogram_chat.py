@@ -41,7 +41,7 @@ def test_miniprogram_chat_tab_wiring():
     assert "chatMessages" in wxml and "chatInput" in wxml
 
     # every handler bound in the chat markup exists on the Page
-    handlers = ["onChatInput", "onSuggestionTap", "sendChat", "clearChat", "chooseScreenshot", "removeChatAttach"]
+    handlers = ["onChatInput", "onSuggestionTap", "sendChat", "clearChat", "chooseScreenshot", "removeChatAttach", "retryLastChat"]
     for h in handlers:
         assert re.search(rf'(?:bind|catch)(?:tap|input|confirm)="{h}"', wxml), f"wxml missing handler {h}"
         assert re.search(rf"^\s+{h}\(", js, re.M), f"index.js missing method {h}"
@@ -55,9 +55,14 @@ def test_miniprogram_chat_tab_wiring():
     assert "ocrOneFile" in js and "appendAttachments" in utils_js
     assert "normalizeTableEvent" in utils_js and "cmp-table" in wxml
     assert "chatUtil.parseSseBuffer" in js
+    # resumable turns + retry wiring
+    assert "startChatStream" in js and "retryLastChat" in js
+    assert "turn_id" in js and "since" in js and "自动重连" in js
+    assert "newTurnId" in utils_js and "isRetryText" in utils_js
+    assert "msg-retry" in wxml
 
     # CSS for the new elements exists
-    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach", ".chat-fab", ".cmp-card", ".attach-strip"):
+    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach", ".chat-fab", ".cmp-card", ".attach-strip", ".msg-retry"):
         assert cls in wxss
 
     # repo copy keeps the local default URL only (no real device IP / no secrets)

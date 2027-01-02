@@ -187,3 +187,59 @@ test('applyChatEvent renders a normalized table event with direction classes', (
   assert.equal(tbl.groups[0].rows[1].cells[1].cls, 'up');
   assert.equal(r.status, '已生成对比表，正在整理结论…');
 });
+
+test('newTurnId / isRetryText helpers', () => {
+  const a = chat.newTurnId();
+  const b = chat.newTurnId();
+  assert.match(a, /^t[A-Za-z0-9]{1,63}$/);
+  assert.notEqual(a, b);
+  for (const t of ['重试', ' 再试一次 ', 'retry', '重发']) assert.equal(chat.isRetryText(t), true);
+  for (const t of ['', '重试一下这几只产品', '要不要换', null]) assert.equal(chat.isRetryText(t), false);
+});
+
+test('error event marks message retryable, done clears it', () => {
+  const msgs = [{ id: 'a1', role: 'assistant', content: '', tools: [], pending: true }];
+  const r1 = chat.applyChatEvent(msgs, 0, { type: 'error', code: 'bad_reply', message: '模型只输出了工具调用' });
+  assert.equal(r1.messages[0].retryable, true);
+  assert.equal(r1.messages[0].pending, false);
+  assert.equal(r1.messages[0].errorCode, 'bad_reply');
+  const r2 = chat.applyChatEvent(r1.messages, 0, { type: 'done', reply: '好的' });
+  assert.equal(r2.messages[0].retryable, false);
+  assert.equal(r2.messages[0].error, '');
+  assert.equal(r2.messages[0].content, '好的');
+});
+
+test('markdown table events use first-column label and neutral cell colors', () => {
+  const ev = {
+    type: 'table',
+    id: 'm1',
+    kind: 'markdown',
+    title: '缺口',
+    columns: [
+      { key: 'name', label: '目标%' },
+      { key: 'c1', label: '当前%' },
+      { key: 'c2', label: '状态' }
+    ],
+    groups: [{
+      title: '',
+      rows: [{ role: '', name: '25.0', code: '', highlight: false, c1: '9.76', c2: '低配', m1: '+1.00%' }]
+    }]
+  };
+  const r = chat.applyChatEvent([{ id: 'a', role: 'assistant', tools: [], pending: true }], 0, ev);
+  const tbl = r.messages[0].tables[0];
+  assert.equal(tbl.nameLabel, '目标%');
+  assert.deepEqual(tbl.headers.map(h => h.label), ['当前%', '状态']);
+  assert.deepEqual(tbl.groups[0].rows[0].cells, [
+    { key: 'c1', text: '9.76', cls: 'flat' },
+    { key: 'c2', text: '低配', cls: 'flat' }
+  ]);
+  assert.equal(tbl.groups[0].rows[0].role, '');
+  // return_compare keeps numeric direction classes + 产品 name label
+  const cmp = chat.normalizeTableEvent({
+    id: 't1', kind: 'return_compare',
+    columns: [{ key: 'name', label: '产品' }, { key: 'm1', label: '1个月' }],
+    groups: [{ title: '', rows: [{ role: '图中产品', name: 'A', code: 'C1', m1: '+0.50%', highlight: true }] }]
+  });
+  assert.equal(cmp.nameLabel, '产品');
+  assert.equal(cmp.groups[0].rows[0].cells[0].cls, 'up');
+});

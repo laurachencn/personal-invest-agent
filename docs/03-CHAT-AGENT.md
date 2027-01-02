@@ -1,6 +1,6 @@
 # 03 · 对话 Agent（P1「问一问」）
 
-> 版本：v0.5.3（P1 + U-C1 截图摄入 + SSE 心跳 + 本地观测 + **多图上传 / 阶段收益对比表 / 悬浮「问一问」入口**）· 状态：**PR #2 已合入 main；PR #3（v0.5.2）与 PR #5（v0.5.3，含 PR #4 的 AppID 脱敏合并提交）待合入**
+> 版本：v0.5.4（P1 + U-C1 截图摄入 + SSE 心跳 + 本地观测 + 多图上传 / 阶段收益对比表 / 悬浮入口 + **可续传回合、错误重试、管道表转原生表格**）· 状态：**PR #2 / #3 / #4 已合入 main；PR #5（v0.5.3 + v0.5.4）待合入**
 > 范围：Web 网页与微信小程序提供右下角**悬浮「问一问」入口**，接本地 `chat-server`，由 ms-agent 驱动本地 Ollama 7B/8B 模型，**只通过只读 MCP 工具**读取本地快照数据后回答。输入通道：**文字**（主路径）+ **产品截图**（最多 9 张；本机 macOS Vision OCR → 摘要回显 → 随消息发送；多图对比输出**原生阶段收益对比表**）；语音在 `docs/design/chat-ux-mock.html` 有设计稿，代码属 P1.1。
 > 设计图：`docs/design/chat-architecture.{svg,png}`（架构 + 数据流）、`chat-user-flow.{svg,png}`（用户流程）、`chat-ux-mock.html` + `chat-ux-{mock,web,mp}.png`（Web / 小程序 UX mock）。
 > 边界：仅本地 demo，不上架、不接交易下单、不构成投资建议；不新增任何外部数据源；仓库内全部为合成样例数据，真实持仓/真实 AppID 不入库。
@@ -53,7 +53,7 @@
 | 10 | 小程序纯函数模块（Node 可测，不依赖 `wx.*`） | ✅ | `apps/miniprogram/utils/chat.js` |
 | 11 | U-C1 截图摄入：`intake.py`（base64 校验 ≤4 MB、png/jpg/jpeg/bmp/heic/tif、临时文件即删、本地 Vision OCR、截断 1500 字、字段提示）+ `attachment_text` 入 `chat` 消息、`[OCR 结构化字段]` 注入 | ✅ | `src/invest_agent/chat/intake.py`、`engine.py`、`server.py` |
 | 12 | 设计图与 UX mock：架构+数据流、用户流程、Web/小程序 mock 与语音状态 E 设计稿 | ✅ | `docs/design/`（见第 3.1 节） |
-| 13 | 评价/测试：pytest + node:test 全绿 | ✅ 180 passed（含 45 个 chat 服务/引擎/截图/心跳/观测/多图/表格用例、6 个 `test_tables.py`、6 个 `test_compare.py`、15 个 MCP 用例、3 个端到端静态检查 + 14 个 node:test 子用例） | 见第 7 节命令 |
+| 13 | 评价/测试：pytest + node:test 全绿 | ✅ 188 passed（含 58 个 chat 服务/引擎/截图/心跳/观测/多图/表格/续传用例、8 个 `test_tables.py`、6 个 `test_compare.py`、15 个 MCP 用例 + 17 个 node:test 子用例） | 见第 7 节命令 |
 | 14 | 真实端到端验证（真模型 + 真 MCP + 真快照，SSE 流式 + 真实截图 OCR） | ✅ 见第 6.3 节 | 手动 / `curl -N` |
 | 15 | 文档：README、CHANGELOG 0.5.1、本文件 | ✅ | 仓库根目录 + `docs/` |
 | 16 | CI：GitHub Actions（pytest + demo smoke），随本分支一起提交 | ✅ | `.github/workflows/ci.yml` |
@@ -66,6 +66,9 @@
 | 23 | 浦发代销 → 兴银官网同款份额匹配（补 1/3/6/12 月收益与同类候选；份额字母不一致不猜） | ✅ 截图 3 只全部命中 9K20928A / 9K41074G / 9K20912A | `data/shelf_match.py`、`mcp_server.py` |
 | 24 | 「问一问」独立悬浮入口（两端右下角小图标；面板头部「收起」） | ✅ Web Playwright 无头验证通过 | 小程序 `.chat-fab`、Web `#chatFab` |
 | 25 | 第五个 PR（`feat/p1.1-multi-compare → main`） | ✅ 随本轮推送创建（分支同时含 PR #4 的合并提交） | GitHub |
+| 26 | 可续传回合（v0.5.4）：`POST /api/chat` 流式请求带 `turn_id` + `since`；服务端后台任务跑完整轮并缓存带 `seq` 的事件，断线重连只补发缺失事件、不重跑模型 | ✅ 实测：连接 2 s 中断后后台跑完（30.4 s `done`），`since=1` 续传 0.03 s 取回 `seq 2..310`，遥测仅 1 轮 | `server.py` `TurnJob/TurnRegistry/job_events/_run_turn` |
+| 27 | 断线自动重连 + 错误气泡「重试」：两端自动重连 3 次（500/1500/3000 ms 退避）；单独发「重试/再试一次/retry」重发上一轮（含附件）；裸工具 JSON 识别为 `bad_reply` 不写历史 | ✅ Playwright：错误→重试→截断流自动续传→原生 markdown 表，无 console 报错 | `pages/index/index.{js,wxml,wxss}`、`utils/chat.js`、`apps/web/template.html` |
+| 28 | 非对比回答的管道表 → 原生 `table`（`kind: "markdown"`）：`extract_markdown_tables` 解析并剥离开正文；首列取表头标签、不套红绿涨跌色 | ✅ `test_tables.py` / `test_chat.py` 覆盖 | `chat/tables.py`、`engine.py`、两端渲染 |
 
 ---
 
@@ -77,7 +80,7 @@
         │ 允许跨域（CORS *；小程序需勾「不校验合法域名」）          │
         └──────────────────────┬─────────────────────────────┘
                                ▼
-     POST /api/chat  (message, session_id?, stream?, attachments?: [{text}]，兼容 attachment_text)
+     POST /api/chat  (message, session_id?, stream?, attachments?: [{text}]，兼容 attachment_text；turn_id + since 用于断线续传)
 POST /api/screenshot (image_base64, filename?) → 本地 OCR 文本 + 字段提示（多张逐张串行调用）
                  GET  /api/suggestions, /api/health, DELETE /api/session/{id}
                                │
@@ -137,9 +140,9 @@ POST /api/screenshot (image_base64, filename?) → 本地 OCR 文本 + 字段提
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/` | 返回 Web 单文件页（优先 `<data_dir>/index.html`，否则 `apps/web/index.html`） |
-| `GET` | `/api/health` | `{ok, service, backend{...}, snapshot{...}, limits{max_message_chars,max_attachment_chars,max_attachments,max_total_attachment_chars,timeout_s,history_turns}, features{screenshot_ocr,screenshot_max_bytes,multi_screenshot,native_tables,sse_heartbeat_s,metrics_endpoint}}` |
+| `GET` | `/api/health` | `{ok, service, backend{...}, snapshot{...}, limits{max_message_chars,max_attachment_chars,max_attachments,max_total_attachment_chars,timeout_s,history_turns}, features{screenshot_ocr,screenshot_max_bytes,multi_screenshot,native_tables,resumable_turns,sse_heartbeat_s,metrics_endpoint}}` |
 | `GET` | `/api/suggestions` | `{suggestions[], snapshot{...}}`；按快照生成，最多 5 条，**不含真实金额** |
-| `POST` | `/api/chat` | body `{message, session_id?, stream?, attachments?: [{text}] \| [string], attachment_text?}`；`message` 为空时必须带 `attachments`（或旧 `attachment_text`）；`attachments` ≤9 张、单张 ≤1500 字、合计 ≤9000 字；`attachment_text` 非空时并入 `attachments` 最前（去重） |
+| `POST` | `/api/chat` | body `{message, session_id?, stream?, attachments?: [{text}] \| [string], attachment_text?, turn_id?, since?}`；`message` 为空时必须带 `attachments`（或旧 `attachment_text`）；`attachments` ≤9 张、单张 ≤1500 字、合计 ≤9000 字；`attachment_text` 非空时并入 `attachments` 最前（去重）。流式请求传 `turn_id` + `since`（上次收到的最大 `seq`）即可续传：服务端存在该 `turn_id` 的缓存回合时只重放 `seq > since` 的事件并继续跟随，不存在时以该 `turn_id` 启动新一轮（忽略 `since`） |
 | `POST` | `/api/screenshot` | body `{image_base64, filename?}` → `{ok:true, text, chars, truncated, held_days, amount_cny, code_hint}`；本地 OCR，不返回图片、不落盘 |
 | `DELETE` | `/api/session/{session_id}` | 清空该会话历史，`{ok:true, session_id}` |
 | `GET` | `/api/metrics` | `?limit=40` → `{ok, summary{turns,latency_ms,first_token_ms,tools,errors,tokens,reply_chars,models,timeline}, records[]}`；**不含问题/回答原文** |
@@ -167,10 +170,14 @@ POST /api/screenshot (image_base64, filename?) → 本地 OCR 文本 + 字段提
 ```
 
 - `table` 事件在 `compare_holdings` 成功返回后、后续 `delta` 之前发出；未匹配的产品也有一个 `rows: []` 的分组，`note` 写「未收录：…」/「浦发代销货架未匹配到…」等。
-- 表格单元格里的百分比是**区间涨跌幅**（非年化），缺失写 `—`；正数红、负数绿（沿用持仓表配色）。
+- 没有 `compare_holdings` 表格时，正文里的 Markdown 管道表（如 `get_gaps` 的缺口表 / 候选表）由 `extract_markdown_tables` 在回合末尾转成 `{"type":"table","kind":"markdown","id":"m1","title":"缺口","columns":[{"key":"name","label":"目标%"},…],"groups":[{"rows":[{"name":"25.0","c1":"9.76",…}]}]}` 事件并从正文剥离；首列标签取表头第一列（两端 `nameLabel`），单元格不套红绿涨跌色、无 `role` 徽标。
+- 表格单元格里的百分比是**区间涨跌幅**（非年化），缺失写 `—`；正数红、负数绿（沿用持仓表配色，仅 `return_compare`）。
 - `build_compare_table` 不接受模型输出，只从工具 JSON 生成，避免 7B 编造或错列。
+- 每个 SSE 事件都带连续递增的 `seq`（从 1 开始，v0.5.4）；`done` / `error` 也带 `seq`。
 
-失败时以 `{"type":"error","code":"...","message":"..."}` 结束，不发送 `done`，且**本轮不写入会话历史**。
+失败时以 `{"type":"error","code":"...","message":"..."}` 结束，不发送 `done`，且**本轮不写入会话历史**。`code` 取值：`bad_request` / `timeout` / `upstream` / `empty` / `busy` / `bad_reply`（整条回复只是一个裸工具调用 JSON，如 `{"name": "get_gaps", "parameters": {}}`，通常因问题太短或缺上下文，提示用户把问题问具体后重试）。
+
+**可续传回合（v0.5.4）**：流式请求在服务端由后台任务 `_run_turn` 把引擎事件写入 `TurnJob`（带 `seq`），与 HTTP 连接解耦；`TurnRegistry` 缓存最近 12 轮（TTL 300 s，进程内）。客户端断线不会取消生成，也不会写 `cancelled`，而是照常跑完并记录真实状态；用同一 `turn_id` + `since` 重连即可拿到 `seq > since` 的缺失事件（包括已完成的整轮缓存，实测 0.03 s 返回）。新建 `turn_id` 时忽略 `since`，从 `seq=1` 开始。两端（小程序/Web）在传输中断时自动重连 3 次（500 / 1500 / 3000 ms 退避，沿用同一 `turn_id` + `since`），仍失败则在错误气泡显示「重试」按钮；服务端错误（`error` 事件）结束后下次重试会用新 `turn_id` 重新生成。
 
 `done` 里另有 `usage: {prompt_tokens, completion_tokens}`（后端按 LLM 步累加，Ollama 流式下实测非零；无用量时为 0）、`tables: [table…]`（无表格时为空数组）；非流式 JSON 响应同样带 `tables`。
 
@@ -257,6 +264,7 @@ POST /api/screenshot (image_base64, filename?) → 本地 OCR 文本 + 字段提
 5. **独立入口**：两端都把「问一问」从 tab 栏移出，改为右下角固定悬浮小图标（小程序 `.chat-fab` + `openChat()`；Web `#chatFab` + `activateTab('chat')`），面板头部「收起」回到体检页（小程序 `data-tab="overview"`、Web `#chatBack`）。
 6. **真机/浏览器实测（v0.5.3）**：`POST /api/chat` 带 3 条 `attachments`（session `e2e-multi-5`）：`tool start compare_holdings(products="[2301222149, 2301252832, 2301222309]", held_days="60")` → `ok:true` → `table t1`（3 组；推荐候选行数 1/4/1；仅第一组显示「图中持有 60 天」）→ `done`（`tables` 长度 1、`reply` 55 字、无 `|`）。Playwright（390px）：悬浮入口可见/打开后隐藏、缩略条 3/9 可移除再补回、请求携带 3 条 attachments、`.cmp-card` 3 组无横向溢出、无 console 报错。
 7. **已知限制**：推荐候选集合为 0 时表格只有「图中产品」一行（属规则阈值结果，不是漏数据）；7B 结论句仍可能出现措辞瑕疵（如把 3 个候选说成 2 个），但表格数字全部来自工具 JSON。
+8. **真机实测问题与修复（v0.5.4，2027-01-02 20:03）**：① 断线——服务端心跳实测正常（`start` 0.01 s、`ping` 5.01 s、`tool` 5.7 s/10.2 s），但手机会话在约 9.9 s 被 iOS 微信中断（遥测 `cancelled`，`tables: 0`），旧实现连接一断整轮生成即被取消 → 改为后台回合 + `turn_id/since` 续传；② 手动输入「重试」被当新问题发给模型（无上下文）→ 7B 输出裸工具 JSON `{"name": "get_gaps", "parameters": {}}` 并写入历史 → 服务端 `bad_reply` 拦截 + 两端「重试」按钮/重试词映射重发上一轮（含附件）；③ 非对比问题的 Markdown 竖线表（`get_gaps` 的缺口/候选表）原样显示 → 转成原生 `table(kind=markdown)`。实测续传：首连接 2 s 中断，后台 30.4 s 跑完 `get_gaps`，同 `turn_id` + `since=1` 0.03 s 取回 `seq 2..310`，仅 1 条遥测记录。
 
 ---
 
@@ -353,7 +361,7 @@ curl -sN -X POST http://127.0.0.1:8787/api/chat -H 'Content-Type: application/js
 ## 7. 测试
 
 ```bash
-# 全量：180 tests（含 node:test 子进程；无 node 时对应 3 个用例 skip）
+# 全量：188 tests（含 node:test 子进程；无 node 时对应 3 个用例 skip）
 TMPDIR=$(mktemp -d) .venv/bin/python -m pytest -q
 
 # 只跑对话相关
@@ -363,12 +371,12 @@ node --test tests/js/chat_utils.test.mjs
 
 | 测试文件 | 覆盖 |
 |---|---|
-| `tests/test_chat.py`（45） | 原 25 项 + 截图（`validate_attachment`/`compose_user_message`/带附件轮次/health/`/api/screenshot`）+ 心跳 + 观测 + **多图与表格（v0.5.3）**：`validate_attachments` 上限、多图 `[图 i/N]` 与逐图/一致 hints、`extract_products` 多图、`table` 事件与竖线表剥离、有表时正文收敛、表格兜底回复、HTTP 多附件与 `tables` 返回、health 多图/原生表格标记、`_attachment_held_days` 逐图持有天数、ms-agent sink 失败判定与结果转发 |
-| `tests/test_tables.py`（6） | `fmt_pct`；`build_compare_table` 行/列/脚注/缺失 `—`/`need_confirm`/空输入；`held_days_by_code` 逐图覆盖；`trim_reply_for_table` 项目符号清理与截断；`strip_pipe_tables` |
+| `tests/test_chat.py`（58） | 原 25 项 + 截图 + 心跳 + 观测 + 多图与表格（v0.5.3）+ **v0.5.4 稳健性**：`looks_like_tool_call_only`、裸工具 JSON → `bad_reply` 且不写历史、无工具表时管道表 → 原生 `table(kind=markdown)`、SSE 事件连续 `seq`、同 `turn_id` + `since` 续传不重跑模型（`since=0` 全量重放、新 `turn_id` 忽略 `since`）、`TurnJob` 在消费者断开后仍跑完并可续传、`error` 事件带 `seq` 且释放锁 |
+| `tests/test_tables.py`（8） | `fmt_pct`；`build_compare_table` 行/列/脚注/缺失 `—`/`need_confirm`/空输入；`held_days_by_code` 逐图覆盖；`trim_reply_for_table` 项目符号清理与截断；`strip_pipe_tables`；`extract_markdown_tables`（缺口/候选两表、无外框管道、短行补 `—`、标题提取） |
 | `tests/test_compare.py`（6） | 份额基础名/字母辅助函数；`match_xingyin_row`（精确/份额字母不猜/基础名+份额）；`compare_holdings` 浦发→兴银映射与未匹配/未收录；逗号字符串与去重；7B 风格参数容错（方括号串/JSON 数组/整数列表/字典列表）；`advise_holding` 浦发回退与缺失报错 |
 | `tests/test_mcp.py`（15） | 原 6 工具 + `get_holding_advice` 过滤与空结果 + `get_wealth_ranking` 的 top/limit 边界/`ignored_filters`/`by_tenor`/channel `boards`/tenor `sections`/无 ranking 报错/无 advice 报错/去空字段 |
 | `tests/test_miniprogram_chat.py`（3） | 用 `node --test` 跑 JS 单测；检查 WXML/JS/WXSS：悬浮 `chat-fab`/`openChat`（无 `data-tab="chat"`）、`chatAttachments`、`ocrOneFile`/`appendAttachments`、`normalizeTableEvent`/`cmp-table`、`/api/screenshot`、`enableChunked`；`node --check` 4 个 JS 文件 |
-| `tests/js/chat_utils.test.mjs`（14 node:test 子用例） | 原 11 项 + 多附件 `buildChatPayload`（`attachments: [{text}]`）、`appendAttachments`/`attachmentsSummary`/`MAX_ATTACHMENTS`、`applyChatEvent` 的 `table` 事件归一化 |
+| `tests/js/chat_utils.test.mjs`（17 node:test 子用例） | 原 11 项 + 多附件 `buildChatPayload`（`attachments: [{text}]`）、`appendAttachments`/`attachmentsSummary`/`MAX_ATTACHMENTS`、`applyChatEvent` 的 `table` 事件归一化 + v0.5.4：`newTurnId`/`isRetryText`、`error` 标记 `retryable` 且 `done` 清除、`kind=markdown` 表格的 `nameLabel` 与中性色 |
 
 无头浏览器检查（可选，开发机，v0.5.3 已实测）：Playwright Chromium 打开 `http://127.0.0.1:8787/`（390px 视口，mock `/api/screenshot` 与 `/api/chat` 回放真实 e2e 的 `table` 事件）→ 悬浮 `#chatFab` 可见、点击打开后隐藏、多图缩略条 3/9 可移除再补回、请求带 3 条 `attachments`、`.cmp-card` 3 组 5 列无横向溢出、`#chatBack` 回到体检且悬浮图标恢复、无 console/page 报错（截图在本地 `.tmp/shots/web_*.png`，不入库）。
 
@@ -390,11 +398,11 @@ node --test tests/js/chat_utils.test.mjs
 - 会话与并发都是进程内内存/单锁：不支持多 worker（`--workers 1`），重启即失忆。
 - 单轮 500 字、历史 6 轮为经验值，未做长度自适应。
 - 小程序真机需要同局域网 + 明文 HTTP，微信正式环境要求 HTTPS 域名（本期不做）。
-- 撤回/中断（客户端断开）：服务端取消生成、不写历史、释放锁；没有「停止生成」按钮（刷新即断）。
+- 撤回/中断（客户端断开）：v0.5.4 起流式回合在后台继续跑完并缓存（`TurnRegistry`，12 轮 / 300 s），客户端用 `turn_id` + `since` 续传不会重跑模型；仍没有「停止生成」按钮（刷新即断，重新提问会等锁释放；后台任务超过 TTL 或服务重启后缓存丢失，重试会重新生成）。
 - 截图 OCR 仅 macOS（Vision 框架）；非 macOS 返回 `ocr_unavailable`，可用文字输入。截图回显为只读摘要卡（可移除，不可在卡片内改字）。
 - 多图对比（v0.5.3）：最多 9 张 / 单张 1500 字 / 合计 9000 字；`compare_holdings` 一次最多 8 个产品；`held_days` 为单值参数（逐图持有天数仅用于表格展示）；浦发代销仅当 `product_name` 与兴银官网 `short_name` 同款（份额字母一致）时才有 1/3/6/12 月收益，其余只显示「—」与口径脚注；对比表仅在 `compare_holdings` 成功返回时渲染，7B 偶尔把推荐候选个数说错（表格数字不受影响）；有表格时正文任何含 `|` 的行都按竖线表行剥掉（`strip_rows=true`），若模型用 `|` 写别的也会被误删（有表格场景可接受）。
 - 语音（录音 + 本机 ASR、或微信语音转文字）未实现，仅 `chat-ux-mock.html` 状态 E 有设计稿；一期语音 = 用户自行用系统听写把文字打进输入框。
-- 观测：单进程内存 + 每 data-dir 一个 JSONL，环形 500 条；不支持多 worker 聚合、无外部存储/告警；真实手机若切后台或锁屏，iOS 仍会断开请求（记 `cancelled`）。
+- 观测：单进程内存 + 每 data-dir 一个 JSONL，环形 500 条；不支持多 worker 聚合、无外部存储/告警；真实手机切后台/锁屏时 iOS 仍会断开请求，但 v0.5.4 起后台继续生成并记录真实状态（`done`），前端自动重连续传。
 
 **后续（P1 剩余 / P2，按优先级）**
 

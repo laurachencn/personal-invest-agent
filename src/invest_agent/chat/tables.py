@@ -183,6 +183,108 @@ def trim_reply_for_table(text: str, *, max_chars: int = TABLE_REPLY_MAX_CHARS) -
     return cut.rstrip() + "…"
 
 
+def _split_pipe_row(line: str) -> list[str]:
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|"):
+        s = s[:-1]
+    return [c.strip() for c in s.split("|")]
+
+
+def extract_markdown_tables(
+    text: str, *, start_id: int = 1
+) -> tuple[str, list[dict[str, Any]]]:
+    """Pull markdown pipe tables out of a reply and turn them into native ``table`` events.
+
+    Small models still fall back to pipe tables for non-comparison answers
+    (e.g. the gap / candidate tables from ``get_gaps``); a mini-program
+    ``<text>`` would show them as raw ``| --- |``. Each table becomes a generic
+    table event (``kind: "markdown"``) using the same columns/rows shape as
+    ``return_compare``; returns the remaining prose with those lines removed.
+    """
+    lines = str(text or "").splitlines()
+    keep: list[str] = []
+    tables: list[dict[str, Any]] = []
+    i = 0
+    while i < len(lines):
+        ln = lines[i]
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if ln.count("|") >= 1 and _SEP_RE.match(nxt):
+            header = _split_pipe_row(ln)
+            ncol = len(header)
+            rows: list[list[str]] = []
+            j = i + 2
+            last_blank = -1
+            while j < len(lines):
+                row_ln = lines[j]
+                if not row_ln.strip():
+                    if rows:  # a blank line ends the table body
+                        break
+                    j += 1
+                    continue
+                if _SEP_RE.match(row_ln):
+                    j += 1
+                    continue
+                if row_ln.count("|") < 1:
+                    break
+                rows.append(_split_pipe_row(row_ln))
+                j += 1
+            if header and rows:
+                title = "数据表"
+                for idx in range(len(keep) - 1, -1, -1):
+                    prev = keep[idx].strip()
+                    if not prev:
+                        continue
+                    if len(prev) <= 24 and prev[-1] in "：:":
+                        title = prev.rstrip("：:").strip() or title
+                        keep.pop(idx)
+                    break
+                keys = [f"c{k}" for k in range(1, ncol)]
+                columns = [{"key": "name", "label": header[0]}]
+                for k, label in enumerate(header[1:], 1):
+                    columns.append({"key": f"c{k}", "label": label or f"列{k + 1}"})
+                out_rows: list[dict[str, Any]] = []
+                for cells in rows:
+                    norm = (cells + [""] * ncol)[:ncol]
+                    r: dict[str, Any] = {
+                        "role": "",
+                        "name": norm[0],
+                        "code": "",
+                        "highlight": False,
+                    }
+                    for k in range(1, ncol):
+                        r[f"c{k}"] = norm[k] or "—"
+                    out_rows.append(r)
+                tables.append(
+                    {
+                        "type": "table",
+                        "id": f"m{start_id + len(tables)}",
+                        "kind": "markdown",
+                        "as_of": "",
+                        "title": title,
+                        "columns": columns,
+                        "groups": [
+                            {
+                                "title": "",
+                                "subtitle": "",
+                                "rows": out_rows,
+                                "note": "",
+                                "footnote": "",
+                            }
+                        ],
+                        "footnote": "",
+                    }
+                )
+                i = j
+                continue
+        keep.append(ln)
+        i += 1
+    out = "\n".join(keep)
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out, tables
+
+
 def strip_pipe_tables(text: str, *, strip_rows: bool = False) -> str:
     """Remove markdown / pipe table lines from a reply.
 

@@ -183,6 +183,7 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
 .cmp-note{font-size:10.5px;color:var(--warn);line-height:1.5;margin-top:6px}
 .cmp-gfoot{font-size:10px;color:var(--muted);line-height:1.5;margin-top:4px}
 .cmp-foot{font-size:10px;color:var(--muted);line-height:1.55;margin-top:8px;border-top:1px dashed var(--line);padding-top:6px}
+.chat-retry-btn{margin-top:6px;padding:4px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--accent);font-size:11px;cursor:pointer}
 .chat-msg.assistant{max-width:92%}
 .up{color:var(--up)}.down{color:var(--down)}.flat{color:var(--muted)}
 @media(max-width:560px){.wrap{padding-bottom:84px}.chat-fab{right:14px;bottom:16px}
@@ -878,7 +879,11 @@ function renderChatTable(ev){
   const card = el('div', 'cmp-card');
   card.appendChild(el('div', 'cmp-title', ev.title || '阶段收益对比'));
   if (ev.as_of) card.appendChild(el('div', 'cmp-asof', '数据日期 ' + ev.as_of + ' · 仅对比本次提供的产品'));
-  const cols = (ev.columns || []).filter(function(c){ return c.key !== 'name'; });
+  const allCols = ev.columns || [];
+  const nameCol = allCols.filter(function(c){ return c.key === 'name'; })[0];
+  const nameLabel = ev.nameLabel || (nameCol && nameCol.label) || '产品';
+  const cols = allCols.filter(function(c){ return c.key !== 'name'; });
+  const numeric = ev.kind !== 'markdown';
   (ev.groups || []).forEach(function(g){
     const grp = el('div', 'cmp-group');
     grp.appendChild(el('div', 'cmp-gtitle', g.title || ''));
@@ -886,20 +891,20 @@ function renderChatTable(ev){
     if (g.rows && g.rows.length) {
       const t = el('div', 'cmp-table');
       const head = el('div', 'cmp-row cmp-head');
-      head.appendChild(el('div', 'cmp-c-name', '产品'));
+      head.appendChild(el('div', 'cmp-c-name', nameLabel));
       cols.forEach(function(c){ head.appendChild(el('div', 'cmp-c-val', c.label || c.key)); });
       t.appendChild(head);
       g.rows.forEach(function(r){
         const row = el('div', 'cmp-row' + (r.highlight ? ' cmp-hl' : ''));
         const nameCell = el('div', 'cmp-c-name');
-        nameCell.appendChild(el('div', 'cmp-role ' + (r.highlight ? 'role-self' : 'role-alt'), r.role || ''));
+        if (r.role) nameCell.appendChild(el('div', 'cmp-role ' + (r.highlight ? 'role-self' : 'role-alt'), r.role));
         nameCell.appendChild(el('div', 'cmp-pname', r.name || ''));
         if (r.code) nameCell.appendChild(el('div', 'cmp-pcode', r.code));
         row.appendChild(nameCell);
         cols.forEach(function(c){
           const raw = r[c.key];
           const txt = (raw === null || raw === undefined || raw === '') ? '—' : String(raw);
-          row.appendChild(el('div', 'cmp-c-val ' + pctClass(txt), txt));
+          row.appendChild(el('div', 'cmp-c-val ' + (numeric ? pctClass(txt) : 'flat'), txt));
         });
         t.appendChild(row);
       });
@@ -950,16 +955,130 @@ function chatApplyEvent(a, ev, status){
   } else if (ev.type === 'error') {
     a.body.textContent += (a.body.textContent ? '\n' : '') + '⚠ ' + (ev.message || '请求失败');
     a.row.classList.add('error');
+    attachChatRetryButton(a);
     if (status) status.textContent = '';
     return true;
   }
   return false;
+}
+let chatLastAttempt = null;
+const CHAT_RETRY_RE = /^(重试|再试一次|再来一次|重发|retry)$/i;
+function chatNewTurnId(){ return 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function attachChatRetryButton(a){
+  let btn = a.row.querySelector('.chat-retry-btn');
+  if (!btn) {
+    btn = el('button', 'chat-retry-btn', '重试');
+    btn.type = 'button';
+    btn.addEventListener('click', function(){ retryLastChat(); });
+    a.row.appendChild(btn);
+  }
+}
+function chatShowError(a, message){
+  a.body.textContent += (a.body.textContent ? '\n' : '') + '⚠ ' + message;
+  a.row.classList.add('error');
+  attachChatRetryButton(a);
+}
+function chatResetAssistant(a){
+  a.tools.innerHTML = ''; a.tools.style.display = 'none';
+  a.body.textContent = '';
+  a.tables.innerHTML = ''; a.tables.hidden = true;
+  a.row.classList.remove('error');
+  const oldBtn = a.row.querySelector('.chat-retry-btn');
+  if (oldBtn) oldBtn.remove();
+}
+function retryLastChat(){
+  if (chatBusy || !chatLastAttempt) return;
+  const attempt = chatLastAttempt;
+  if (!attempt.turnId) { attempt.turnId = chatNewTurnId(); attempt.lastSeq = 0; }
+  chatBusy = true;
+  const send = document.getElementById('chatSend');
+  const status = document.getElementById('chatStatus');
+  if (send) send.disabled = true;
+  if (status) status.textContent = '正在重新连接上一轮…';
+  chatResetAssistant(attempt.bubble);
+  streamChatAttempt(attempt).finally(function(){
+    chatBusy = false;
+    if (send) send.disabled = false;
+    chatScroll();
+  });
+}
+async function streamChatAttempt(attempt){
+  const a = attempt.bubble;
+  const status = document.getElementById('chatStatus');
+  const MAX_RECONNECTS = 3;
+  const BACKOFF_MS = [500, 1500, 3000];
+  let reconnects = 0;
+  let finished = false;
+  const apply = function(ev){
+    if (finished) return false;
+    if (typeof ev.seq === 'number' && ev.seq > attempt.lastSeq) attempt.lastSeq = ev.seq;
+    const done = chatApplyEvent(a, ev, status);
+    if (done) {
+      finished = true;
+      if (ev.type === 'error') { attempt.turnId = chatNewTurnId(); attempt.lastSeq = 0; }
+    }
+    return done;
+  };
+  for (;;) {
+    let transportErr = '';
+    try {
+      const body = Object.assign({}, attempt.payload, { turn_id: attempt.turnId, since: attempt.lastSeq });
+      const resp = await fetch(chatUrl('/api/chat'), {
+        method: 'POST',
+        headers: {'content-type': 'application/json', 'Accept': 'text/event-stream'},
+        body: JSON.stringify(body)
+      });
+      if (!resp.ok || !resp.body) {
+        let msg = '服务返回 ' + resp.status;
+        try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch (e) {}
+        apply({ type: 'error', message: msg, code: 'http_' + resp.status });
+        return;
+      }
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder('utf-8');
+      let buf = '';
+      const consume = function(txt){
+        buf += txt;
+        const parts = buf.split('\n\n');
+        buf = parts.pop();
+        parts.forEach(function(block){
+          const lines = block.split('\n').filter(function(l){ return l.indexOf('data:') === 0; });
+          if (!lines.length) return;
+          try { apply(JSON.parse(lines.join('\n').slice(5).trim())); } catch (e) {}
+        });
+      };
+      for (;;) {
+        const rd = await reader.read();
+        if (rd.done) break;
+        consume(dec.decode(rd.value, {stream: true}));
+        if (finished) break;
+      }
+      if (finished) { try { reader.cancel(); } catch (e) {} return; }
+      consume(dec.decode());
+    } catch (err) {
+      transportErr = err && err.message ? err.message : String(err);
+    }
+    if (finished) return;
+    if (reconnects >= MAX_RECONNECTS) {
+      chatShowError(a, (transportErr ? '连接中断（' + transportErr + '）' : '服务未返回完整结果') + '：已自动重连 ' + MAX_RECONNECTS + ' 次仍未完成。本轮进度保存在本地服务端，点「重试」可接着取回结果，不会重新生成。');
+      return;
+    }
+    reconnects += 1;
+    if (status) status.textContent = '连接中断，正在自动重连（第 ' + reconnects + '/' + MAX_RECONNECTS + ' 次，进度不会丢失）…';
+    await new Promise(function(resolve){ setTimeout(resolve, BACKOFF_MS[Math.min(reconnects - 1, BACKOFF_MS.length - 1)]); });
+  }
 }
 async function askChat(text){
   text = String(text || '').trim();
   if (chatBusy) return;
   const atts = chatAttachments.slice();
   if (!text && !atts.length) return;
+  if (!atts.length && CHAT_RETRY_RE.test(text)) {
+    if (chatLastAttempt) { retryLastChat(); return; }
+    const st = document.getElementById('chatStatus');
+    if (st) st.textContent = '没有可重试的上一次提问';
+    return;
+  }
   chatBusy = true;
   const input = document.getElementById('chatInput');
   const send = document.getElementById('chatSend');
@@ -973,43 +1092,12 @@ async function askChat(text){
     : '我发了一张产品截图，请识别是什么产品，并帮我看看。';
   chatAddMsg('user', text || fallback, atts);
   const a = chatAddMsg('assistant', '');
-  let finished = false;
-  const apply = function(ev){ if (!finished) finished = chatApplyEvent(a, ev, status); };
+  const payload = { message: text, session_id: chatSessionId, stream: true };
+  if (atts.length) payload.attachments = atts.map(function(x){ return { text: x.text }; });
+  const attempt = { text: text, atts: atts, payload: payload, bubble: a, turnId: chatNewTurnId(), lastSeq: 0 };
+  chatLastAttempt = attempt;
   try {
-    const payload = { message: text, session_id: chatSessionId, stream: true };
-    if (atts.length) payload.attachments = atts.map(function(x){ return { text: x.text }; });
-    const resp = await fetch(chatUrl('/api/chat'), {
-      method: 'POST',
-      headers: {'content-type': 'application/json', 'Accept': 'text/event-stream'},
-      body: JSON.stringify(payload)
-    });
-    if (!resp.ok || !resp.body) {
-      let msg = '服务返回 ' + resp.status;
-      try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch (e) {}
-      throw new Error(msg);
-    }
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder('utf-8');
-    let buf = '';
-    const consume = function(txt){
-      buf += txt;
-      const parts = buf.split('\n\n');
-      buf = parts.pop();
-      parts.forEach(function(block){
-        const lines = block.split('\n').filter(function(l){ return l.indexOf('data:') === 0; });
-        if (!lines.length) return;
-        try { apply(JSON.parse(lines.join('\n').slice(5).trim())); } catch (e) {}
-      });
-    };
-    for (;;) {
-      const rd = await reader.read();
-      if (rd.done) break;
-      consume(dec.decode(rd.value, {stream: true}));
-    }
-    consume(dec.decode());
-    if (!finished) apply({ type: 'error', message: '服务未返回完整结果，请重试' });
-  } catch (err) {
-    if (!finished) apply({ type: 'error', message: '连接失败：' + (err && err.message ? err.message : err) + '。请先在本机运行 invest-agent chat-server --data-dir local/live_demo（或直接打开 http://127.0.0.1:8787/）' });
+    await streamChatAttempt(attempt);
   } finally {
     chatBusy = false;
     if (send) send.disabled = false;
@@ -1030,6 +1118,7 @@ async function askChat(text){
   if (clear) clear.addEventListener('click', function(){
     if (chatBusy) return;
     const old = chatSessionId;
+    chatLastAttempt = null;
     clearChatAttachments();
     fetch(chatUrl('/api/session/' + encodeURIComponent(old)), { method: 'DELETE' }).catch(function(){});
     chatSessionId = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

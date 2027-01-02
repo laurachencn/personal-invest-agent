@@ -20,7 +20,12 @@ import uuid
 from typing import Any, AsyncIterator, Callable, Protocol
 
 from ..config import data_home
-from .tables import build_compare_table, strip_pipe_tables, trim_reply_for_table
+from .tables import (
+    build_compare_table,
+    extract_markdown_tables,
+    strip_pipe_tables,
+    trim_reply_for_table,
+)
 
 log = logging.getLogger(__name__)
 
@@ -220,6 +225,35 @@ def friendly_tool_name(raw: str) -> str:
         if sep in name:
             name = name.split(sep)[-1]
     return name.strip()
+
+
+def looks_like_tool_call_only(text: str) -> bool:
+    """True when the whole reply is a bare tool-call JSON blob.
+
+    llama3.1:8b occasionally writes ``{"name": "get_gaps", "parameters": {}}``
+    into the content channel instead of issuing a real tool call (reproduced
+    with an empty/ambiguous prompt such as a bare "重试"). That is not an
+    answer: treat it as a retryable error so it never reaches the user or gets
+    written into session history.
+    """
+    s = str(text or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[A-Za-z0-9_-]*\s*|\s*```$", "", s).strip()
+    if not s or s[0] not in "{[":
+        return False
+    try:
+        data = json.loads(s)
+    except Exception:  # noqa: BLE001
+        return False
+    items = data if isinstance(data, list) else [data]
+    if not items:
+        return False
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        if "name" not in item or not any(k in item for k in ("parameters", "arguments")):
+            return False
+    return True
 
 
 class ChatBackend(Protocol):
@@ -439,8 +473,25 @@ class ChatEngine:
             return
 
         reply = "".join(chunks).strip()
+        if looks_like_tool_call_only(reply):
+            yield {
+                "type": "error",
+                "code": "bad_reply",
+                "message": "模型这一轮只输出了工具调用、没有给出答案（问题太短或缺少上下文时会出现），请把问题问具体一些后重试",
+            }
+            return
         if tables:
-            reply = trim_reply_for_table(strip_pipe_tables(reply, strip_rows=True))
+            # a tool already produced a native table: drop duplicate pipe rows
+            reply = strip_pipe_tables(reply, strip_rows=True)
+        else:
+            # no tool table: convert any pipe table in the prose into a native
+            # table event instead of letting raw "| --- |" render as text
+            reply, md_tables = extract_markdown_tables(reply, start_id=1)
+            for md in md_tables:
+                tables.append(md)
+                yield md
+        if tables:
+            reply = trim_reply_for_table(reply)
             if not reply:
                 reply = TABLE_FALLBACK_REPLY
         if not reply:
