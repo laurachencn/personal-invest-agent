@@ -429,6 +429,10 @@ def advise_holding(product: str, held_days: int, amount_cny: float | None = None
         return _dumps({"error": "held_days must be a non-negative integer"})
     home = data_home()
     src = home / "wealth_xingyin.csv"
+    if not src.exists() and str((_snap().get("meta") or {}).get("mode") or "") == "live":
+        # a live data-dir may only carry snapshot.json (e.g. local/live_demo); the
+        # real product pool still lives under the repo's default local/.
+        src = repo_root() / "local" / "wealth_xingyin.csv"
     if not src.exists():
         src = repo_root() / "fixtures" / "wealth_products.sample.csv"
     try:

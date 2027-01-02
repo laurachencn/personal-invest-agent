@@ -4,7 +4,8 @@ Endpoints (see docs/03-CHAT-AGENT.md for the full contract):
 
 * ``GET  /api/health``          service + backend + snapshot metadata
 * ``GET  /api/suggestions``     suggested questions (snapshot-aware)
-* ``POST /api/chat``            ``{message, session_id?, stream?}`` -> SSE or JSON
+* ``POST /api/chat``            ``{message, session_id?, stream?, attachment_text?}`` -> SSE or JSON
+* ``POST /api/screenshot``      ``{image_base64, filename?}`` -> local OCR text + field hints
 * ``DELETE /api/session/{sid}`` forget one session's in-memory history
 * ``GET  /``                    serves apps/web/index.html (demo page) when present
 
@@ -25,12 +26,22 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Route
 
 from ..config import repo_root
-from .engine import ChatEngine, ChatInputError, sanitize_session_id, sse_encode, validate_message
+from .engine import (
+    MAX_ATTACHMENT_CHARS,
+    ChatEngine,
+    ChatInputError,
+    sanitize_session_id,
+    sse_encode,
+    validate_attachment,
+    validate_message,
+)
+from .intake import MAX_IMAGE_BYTES, ScreenshotError, analyze_screenshot, ocr_available
 
 log = logging.getLogger(__name__)
 
 SERVICE_NAME = "invest-agent-chat"
 LOCK_WAIT_S = 45.0
+OCR_TIMEOUT_S = 90.0
 SSE_HEADERS = {
     "Cache-Control": "no-cache, no-transform",
     "X-Accel-Buffering": "no",
@@ -52,8 +63,13 @@ async def health(request: Request) -> JSONResponse:
             "snapshot": engine.meta(),
             "limits": {
                 "max_message_chars": engine.max_message_chars,
+                "max_attachment_chars": MAX_ATTACHMENT_CHARS,
                 "timeout_s": engine.timeout_s,
                 "history_turns": engine.store.max_turns,
+            },
+            "features": {
+                "screenshot_ocr": ocr_available(),
+                "screenshot_max_bytes": MAX_IMAGE_BYTES,
             },
         }
     )
@@ -78,7 +94,12 @@ async def chat(request: Request) -> Response:
     if body is None:
         return JSONResponse({"error": "请求体必须是 JSON 对象", "code": "bad_request"}, status_code=400)
     try:
-        message = validate_message(body.get("message"), max_chars=engine.max_message_chars)
+        attachment = validate_attachment(body.get("attachment_text"))
+        raw_message = body.get("message", "")
+        if isinstance(raw_message, str) and not raw_message.strip() and attachment:
+            message = ""
+        else:
+            message = validate_message(raw_message, max_chars=engine.max_message_chars)
     except ChatInputError as e:
         return JSONResponse({"error": str(e), "code": e.code}, status_code=400)
     session_id = sanitize_session_id(body.get("session_id"))
@@ -99,7 +120,7 @@ async def chat(request: Request) -> Response:
     if not want_stream:
         events: list[dict[str, Any]] = []
         try:
-            async for ev in engine.turn(message, session_id):
+            async for ev in engine.turn(message, session_id, attachment_text=attachment):
                 events.append(ev)
         finally:
             lock.release()
@@ -122,7 +143,7 @@ async def chat(request: Request) -> Response:
 
     async def gen():
         try:
-            async for ev in engine.turn(message, session_id):
+            async for ev in engine.turn(message, session_id, attachment_text=attachment):
                 yield sse_encode(ev)
         except asyncio.CancelledError:
             raise
@@ -133,6 +154,29 @@ async def chat(request: Request) -> Response:
             lock.release()
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+async def screenshot(request: Request) -> JSONResponse:
+    """Run local OCR on a base64 product screenshot and return text + hints."""
+    body = await _read_json(request)
+    if body is None:
+        return JSONResponse({"error": "请求体必须是 JSON 对象", "code": "bad_request"}, status_code=400)
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(analyze_screenshot, body.get("image_base64"), body.get("filename")),
+            timeout=OCR_TIMEOUT_S,
+        )
+    except ScreenshotError as e:
+        return JSONResponse({"error": str(e), "code": e.code}, status_code=e.status)
+    except TimeoutError:
+        return JSONResponse(
+            {"error": f"截图识别超时（>{int(OCR_TIMEOUT_S)} 秒），请重试或改用文字输入", "code": "timeout"},
+            status_code=504,
+        )
+    except Exception:  # noqa: BLE001 - never leak internals; log and degrade
+        log.exception("screenshot OCR failed")
+        return JSONResponse({"error": "截图识别失败，请改用文字输入", "code": "upstream"}, status_code=502)
+    return JSONResponse({"ok": True, **result})
 
 
 async def session_reset(request: Request) -> JSONResponse:
@@ -167,6 +211,7 @@ def create_app(
         Route("/api/health", health, methods=["GET"]),
         Route("/api/suggestions", suggestions, methods=["GET"]),
         Route("/api/chat", chat, methods=["POST"]),
+        Route("/api/screenshot", screenshot, methods=["POST"]),
         Route("/api/session/{session_id}", session_reset, methods=["DELETE"]),
     ]
     app = Starlette(routes=routes)

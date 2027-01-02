@@ -6,9 +6,13 @@
 
 ---
 
-## 当前状态：P1「问一问」对话 Agent demo 可跑（v0.5.0，待 review）
+## 当前状态：PR #2 已开，P1「问一问」对话 Agent + U-C1 截图摄入（v0.5.1，待 merge）
 
-P0（v0.1–0.4）已完成并合入 main（PR #1）：U1 穿透体检 + 四渠道货架安全系数排名 + 换仓建议双端 + 小程序体验版。P1 第一步（v0.5.0）在 Web 与小程序各新增第 6 个 tab「问一问」：本地 `chat-server`（Starlette SSE）+ ms-agent 驱动本地 Ollama，模型只通过 9 个只读 MCP 工具读快照回答；规格、delivery checklist、wire protocol、运行与限制见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。改动在本地分支 `p1/chat`，**未 push、未开第二个 PR**，等 review 后再提。
+P0（v0.1–0.4）已完成并合入 main（PR #1）：U1 穿透体检 + 四渠道货架安全系数排名 + 换仓建议双端 + 小程序体验版。P1（v0.5.0–0.5.1，分支 `p1/chat`，**PR #2**）在 Web 与小程序各新增第 6 个 tab「问一问」：本地 `chat-server`（Starlette SSE）+ ms-agent 驱动本地 Ollama，模型只通过 9 个只读 MCP 工具读快照回答。
+
+- **文字输入**（主路径）+ **产品截图摄入（U-C1）**：截图在本机 macOS Vision OCR 后回显摘要（代码 / 持有天数 / 金额），确认后随消息发送；图片不落盘、不上传。语音为 P1.1 设计稿，未实现。
+- 规格、delivery checklist、wire protocol、运行与限制见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。
+- 设计图与 UX mock：`docs/design/chat-architecture.{svg,png}`（架构 + 数据流）、`chat-user-flow.{svg,png}`（用户流程）、`chat-ux-mock.html` + `chat-ux-{mock,web,mp}.png`（Web / 小程序 mock）。
 
 已确认的边界与决策：
 
@@ -142,6 +146,7 @@ ollama pull llama3.1:8b
 .venv/bin/invest-agent chat-server --port 8787 --data-dir local/live_demo
 #    → 浏览器打开 http://127.0.0.1:8787/（服务优先返回 data_dir/index.html；否则 apps/web/index.html）
 #    → 换模型：--model qwen2.5:7b-instruct；局域网真机：--host 0.0.0.0（页面/终端有「无鉴权」警示）
+#    → 截图：点输入框左侧「截图」按钮，选 fixtures/screenshot_switch_sample.png 试 OCR + 换仓体检
 
 # B. 终端一次性问答（同引擎，工具日志到 stderr，回答流式到 stdout）
 .venv/bin/invest-agent chat "R2 理财里安全系数最高的有哪些？列前 3 只" --data-dir local/live_demo
@@ -156,7 +161,7 @@ ollama pull llama3.1:8b
 - 可用工具（9 个只读）：`get_portfolio_overview`、`list_holdings`、`get_gaps`、`screen_products`、`lookup_product`、`get_lookthrough`、`advise_holding(product, held_days, amount_cny?)`、**`get_holding_advice(product?)`**、**`get_wealth_ranking(risk_level?, tenor?, channel?, limit?)`**。
 - 实测 **llama3.1:8b** 工具调用最稳，回答里的数字均来自工具返回；`qwen2.5:7b-instruct` 在复杂长问句下会漏工具调用，仅在简化提问时可用，故默认用 llama3.1:8b。
 - 回答质量仍受 7B 模型限制：结论可能漏掉部分档位或 as_of 行；以网页/小程序与 CLI 的确定性输出为准，模型只做自然语言转述。
-- 接口契约（SSE 事件 / 错误码 / 建议问题 / 测试 / 已知限制）全部见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。
+- 接口契约（SSE 事件 / 错误码 / 建议问题 / 测试 / 已知限制）全部见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。截图走 `POST /api/screenshot`（base64 → 本机 OCR → `text` + `code_hint` / `held_days` / `amount_cny`）；`POST /api/chat` 可选 `attachment_text`（≤1500 字），`message` 为空时自动补默认提问，并在提示词侧注入 `[OCR 结构化字段]`。
 - 调试：`INVEST_CHAT_DEBUG=1` 打印 ms-agent 详细日志；超时/忙/错误分别见 SSE `error.code` = `timeout|busy|upstream|empty|bad_request`。
 
 底层等价于：
@@ -182,7 +187,7 @@ OPENAI_API_KEY=ollama .venv/bin/ms-agent run --config agent.yaml --query "..."
 2. 生成数据：合成样例 `.venv/bin/invest-agent demo`；真实数据 `build --mode live ... --mp-out apps/miniprogram/data/snapshot.js`。
 3. 模拟器有 6 个 tab（体检 / R2·R3 候选 / 穿透 / 换仓·推荐 / **问一问** / 口径与来源）；真机点「预览」。「问一问」需先运行 `chat-server`（见上文/`docs/03-CHAT-AGENT.md`）。
 4. **发给朋友**（朋友不能扫你自己的预览码）：
-   - 用 CLI 上传开发版：`/Applications/wechatwebdevtools.app/Contents/MacOS/cli upload --project "$PWD/local/mp_share" -v 0.5.0`（`local/mp_share` = 合成持仓 + 四渠道真实排名，**不含真实持仓**；当前 0.4.0 体验版无「问一问」，如需体验需把新版小程序文件同步进 `local/mp_share` 后重新上传；因为是本地服务，体验版真机还需让手机访问到你的 Mac，默认不建议对外分享此 tab）。
+   - 用 CLI 上传开发版：`/Applications/wechatwebdevtools.app/Contents/MacOS/cli upload --project "$PWD/local/mp_share" -v 0.5.1`（`local/mp_share` = 合成持仓 + 四渠道真实排名，**不含真实持仓**；当前 0.4.0 体验版无「问一问」，如需体验需把新版小程序文件同步进 `local/mp_share` 后重新上传；因为是本地服务，体验版真机还需让手机访问到你的 Mac，默认不建议对外分享此 tab）。
    - 打开 mp.weixin.qq.com → 管理 → 版本管理 → 开发版本里点「选为体验版」；
    - 成员管理 → 体验成员 → 加朋友微信号（个人主体上限 **15 个体验成员**）；
    - 发体验版二维码给朋友扫。
@@ -204,7 +209,7 @@ OPENAI_API_KEY=ollama .venv/bin/ms-agent run --config agent.yaml --query "..."
 9. **安全系数是个人规则、不是官方评级**：四部分加权（档位质量分 + 发行机构层级 + 产品类型 + 期限流动性）由本仓库自定义，仅用于把公开货架排成可比较的顺序；不预测是否保本或实际亏损概率。
 10. **四渠道收益口径不统一**：只有兴银官网提供近1年区间收益；浦发的收益率字段口径混杂（成立以来/近1月/近3月/近半年/近1年/近七日年化/业绩基准），只原样展示、不参与排序；兴业代销货架不含收益，发行机构 58% 由名称回填、其余按 U 档（+0）；中银理财货架无收益、类型覆盖 68%、期限覆盖 91%（均按公开页面/接口可得信息保守计分）。跨渠道「综合推荐」= 每个渠道各取安全系数最优 1 只并列展示，不是跨渠道收益对比。
 11. **期限档来自渠道给出的期限描述**：浦发 `1-3个月 / 3-6个月 / 6-12个月 / 12个月以上 / 1个月以下 / 随时申赎`，兴业 `最短N天 / 期限N天 / 周期N天 / 随时申赎`，中银从产品名解析（`N天` / `N个月` / `N年` / `日开/日计划`）；区间取上限、`N个月以上` 记 N×30+30 天（保守上限）；描述缺失或无法识别时归入「未知」档，不强行猜测。
-12. **「问一问」对话（P1，v0.5.0）**：本地 7B/8B 模型 CPU 上单轮 30–110 秒（超时 150 秒）；工具调用靠提示词对齐，7B 偶有漏工具或啰嗦；服务默认单 worker + 全局锁（同时只有一条生成，等锁 45 秒超 503）；会话历史在内存（≤64 会话 × 6 轮），重启即清空；`chat-server` **无鉴权、默认仅监听 127.0.0.1**，`--host 0.0.0.0` 仅限可信局域网；小程序真机需同局域网 + 关闭合法域名校验（明文 HTTP，正式环境需 HTTPS 域名）。详见 `docs/03-CHAT-AGENT.md`。
+12. **「问一问」对话（P1，v0.5.1）**：本地 7B/8B 模型 CPU 上单轮 30–110 秒（超时 150 秒）；工具调用靠提示词对齐，7B 偶有漏工具或啰嗦；服务默认单 worker + 全局锁（同时只有一条生成，等锁 45 秒超 503）；会话历史在内存（≤64 会话 × 6 轮），重启即清空；`chat-server` **无鉴权、默认仅监听 127.0.0.1**，`--host 0.0.0.0` 仅限可信局域网；小程序真机需同局域网 + 关闭合法域名校验（明文 HTTP，正式环境需 HTTPS 域名）。**截图摄入**：仅 macOS 可 OCR（非 macOS 返回 `ocr_unavailable`，改用文字输入）；图片仅写临时文件、OCR 后即删，不落盘不上传；截图回显为只读摘要卡（可移除，不可改字）；7B 的「替代候选」段落可能把工具返回的多个列表字段拼成一行（数字正确、可读性差）。语音为 P1.1 设计稿，未实现。详见 `docs/03-CHAT-AGENT.md`。
 
 ## 目录结构
 
@@ -218,7 +223,8 @@ src/invest_agent/
   mcp_server.py             MCP Server：9 个只读工具，供 ms-agent 调用
   chat/engine.py            对话引擎（会话历史、超时、事件归一化、错误归类、建议问题；框架无关）
   chat/msagent.py           ms-agent 进程内后端（AgentLoader + event sink；关闭 session_log；透传 --data-dir）
-  chat/server.py            Starlette HTTP + SSE 服务（/api/chat /api/suggestions /api/health /api/session/{id} /）
+  chat/server.py            Starlette HTTP + SSE 服务（/api/chat /api/screenshot /api/suggestions /api/health /api/session/{id} /）
+  chat/intake.py            截图摄入：base64 校验、临时文件即删、本地 OCR、截断与字段提示
   ocr.py                    本地截图 OCR（调用 tools/ocr.swift）
   snapshot.py               数据契约 snapshot.json 的构建与校验（含 advice / ranking）
   render.py                 网页与小程序快照渲染
@@ -242,6 +248,7 @@ apps/miniprogram/           微信小程序原生工程（WXML/WXSS/JS；config.
 docs/00-PROPOSAL.md         方案与分期（v3，已锁定决策）
 docs/02-WEALTH-SOURCES.md   银行理财公开数据源实测 + 两种 Agent 协作模式
 docs/03-CHAT-AGENT.md       P1「问一问」：use case、delivery checklist、wire protocol、运行、测试、限制
+docs/design/                设计图与 UX mock（架构+数据流 svg/png、用户流程 svg/png、chat-ux-mock.html + png）
 tests/                      pytest 用例（test_chat.py / test_mcp.py / test_miniprogram_chat.py + tests/js/*.test.mjs，node:test）
 ```
 

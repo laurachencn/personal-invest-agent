@@ -8,12 +8,15 @@ import pytest
 from starlette.testclient import TestClient
 
 from invest_agent.chat.engine import (
+    MAX_ATTACHMENT_CHARS,
     ChatEngine,
     ChatInputError,
     SessionStore,
+    compose_user_message,
     friendly_tool_name,
     sanitize_session_id,
     sse_encode,
+    validate_attachment,
     validate_message,
 )
 from invest_agent.chat.server import create_app
@@ -119,8 +122,8 @@ def test_session_store_trim_and_evict():
     assert len(st2.history("a")) == 4
 
 
-async def _collect(eng, message, sid):
-    return [e async for e in eng.turn(message, sid)]
+async def _collect(eng, message, sid, attachment_text=""):
+    return [e async for e in eng.turn(message, sid, attachment_text=attachment_text)]
 
 
 def test_engine_turn_events_and_history():
@@ -329,3 +332,129 @@ def test_session_id_invalid_is_replaced_not_rejected():
     assert r.status_code == 200
     assert r.json()["session_id"] != "../../etc"
     assert r.json()["session_id"].startswith("s")
+
+
+# --------------------------------------------------------------------------- screenshot attachment
+
+
+def test_attachment_validation_and_compose():
+    assert validate_attachment(None) == ""
+    assert validate_attachment("  OCR text  ") == "OCR text"
+    for bad in (123, ["x"], "a" * (MAX_ATTACHMENT_CHARS + 1)):
+        with pytest.raises(ChatInputError):
+            validate_attachment(bad)
+    assert compose_user_message("看看这个", "") == "看看这个"
+    composed = compose_user_message("", "产品代码：9K90055W\n已持有天数 60 天\n持有金额 30,000.00元")
+    assert "我发了一张产品截图" in composed
+    assert "[用户上传了产品截图" in composed and "9K90055W" in composed
+    assert "[OCR 结构化字段] product_code=9K90055W；held_days=60；amount_cny=30000.0" in composed
+    plain = compose_user_message("这只怎么样", "我的理财 固定收益类")
+    assert "[OCR 结构化字段]" not in plain
+
+
+def test_engine_turn_with_screenshot_attachment():
+    backend = FakeBackend()
+    eng = make_engine(backend)
+    evs = asyncio.run(
+        _collect(eng, "", "s-att", attachment_text="产品代码：9K90055W\n已持有天数 60 天")
+    )
+    assert evs[-1]["type"] == "done"
+    sent = backend.calls[0]["message"]
+    assert "我发了一张产品截图" in sent and "9K90055W" in sent
+    assert "已持有天数 60 天" in sent
+    hist = eng.store.history("s-att")
+    assert "9K90055W" in hist[0]["content"]
+
+
+def test_health_reports_screenshot_feature():
+    client, _ = _client()
+    h = client.get("/api/health").json()
+    assert h["limits"]["max_attachment_chars"] == MAX_ATTACHMENT_CHARS
+    assert isinstance(h["features"]["screenshot_ocr"], bool)
+    assert h["features"]["screenshot_max_bytes"] > 0
+
+
+def test_chat_with_attachment_over_http():
+    backend = FakeBackend()
+    client, _ = _client(make_engine(backend))
+    r = client.post(
+        "/api/chat",
+        json={"message": "", "attachment_text": "产品代码：9K90055W", "stream": False},
+    )
+    assert r.status_code == 200 and r.json()["reply"]
+    assert "9K90055W" in backend.calls[0]["message"]
+    r2 = client.post("/api/chat", json={"message": "q", "attachment_text": 123, "stream": False})
+    assert r2.status_code == 400 and r2.json()["code"] == "bad_request"
+    r3 = client.post(
+        "/api/chat",
+        json={"message": "q", "attachment_text": "x" * (MAX_ATTACHMENT_CHARS + 1), "stream": False},
+    )
+    assert r3.status_code == 400
+
+
+def _png_b64() -> str:
+    import base64
+
+    raw = b"\x89PNG\r\n\x1a\n" + b"0" * 24
+    return "data:image/png;base64," + base64.b64encode(raw).decode()
+
+
+def test_screenshot_endpoint_ok(monkeypatch):
+    from invest_agent.chat import intake
+
+    monkeypatch.setattr(intake, "ocr_available", lambda: True)
+    monkeypatch.setattr(
+        intake,
+        "ocr_image",
+        lambda path: "我的理财\n产品代码：9K90055W\n持有金额 30,000.00元\n已持有天数 60 天",
+    )
+    client, _ = _client()
+    r = client.post("/api/screenshot", json={"image_base64": _png_b64(), "filename": "shot.png"})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["ok"] is True
+    assert d["code_hint"] == "9K90055W"
+    assert d["held_days"] == 60 and d["amount_cny"] == 30000.0
+    assert d["chars"] == len(d["text"]) and d["truncated"] is False
+    assert "9K90055W" in d["text"]
+
+
+def test_screenshot_truncates_long_ocr(monkeypatch):
+    from invest_agent.chat import intake
+
+    monkeypatch.setattr(intake, "ocr_available", lambda: True)
+    monkeypatch.setattr(intake, "ocr_image", lambda path: "字" * (MAX_ATTACHMENT_CHARS + 50))
+    client, _ = _client()
+    d = client.post("/api/screenshot", json={"image_base64": _png_b64()}).json()
+    assert d["truncated"] is True and d["chars"] == MAX_ATTACHMENT_CHARS + 50
+    assert len(d["text"]) == MAX_ATTACHMENT_CHARS
+
+
+@pytest.mark.parametrize(
+    "body,status,code",
+    [
+        ({"image_base64": ""}, 400, "bad_request"),
+        ({"image_base64": "not base64!!"}, 400, "bad_request"),
+        ({"image_base64": _png_b64(), "filename": "x.gif"}, 400, "bad_request"),
+        ({"image_base64": "A" * 6_000_000}, 413, "too_large"),
+    ],
+)
+def test_screenshot_bad_requests(body, status, code):
+    client, _ = _client()
+    r = client.post("/api/screenshot", json=body)
+    assert r.status_code == status
+    assert r.json()["code"] == code
+
+
+def test_screenshot_ocr_unavailable_and_no_text(monkeypatch):
+    from invest_agent.chat import intake
+
+    client, _ = _client()
+    monkeypatch.setattr(intake, "ocr_available", lambda: False)
+    r = client.post("/api/screenshot", json={"image_base64": _png_b64()})
+    assert r.status_code == 503 and r.json()["code"] == "ocr_unavailable"
+
+    monkeypatch.setattr(intake, "ocr_available", lambda: True)
+    monkeypatch.setattr(intake, "ocr_image", lambda path: "   ")
+    r2 = client.post("/api/screenshot", json={"image_base64": _png_b64()})
+    assert r2.status_code == 422 and r2.json()["code"] == "no_text"

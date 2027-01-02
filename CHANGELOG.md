@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.1] - 2027-01-02
+
+### Added
+- **U-C1 截图摄入（问一问）**：`POST /api/screenshot`（body `{image_base64, filename?}`）→ `src/invest_agent/chat/intake.py`：base64/后缀校验（png/jpg/jpeg/bmp/heic/tif，≤4 MB，413 `too_large`）、写私有临时文件 → 本地 macOS Vision OCR（与 `advise` 同一 `ocr.py`/`tools/ocr.swift`）→ `finally` 立即删除临时文件（不落盘、不上传、不进模型）→ 截断 1500 字并返回 `text/chars/truncated/held_days/amount_cny/code_hint`；非 macOS/OCR 失败 503 `ocr_unavailable`，空文本 422 `no_text`，OCR 超时 90 s 504。
+- `POST /api/chat` 新增可选 `attachment_text`（≤1500 字，400 校验）：`message` 可省略，自动补默认提问并附 `[用户上传了产品截图，以下为本地 OCR 识别文本（可能有识别误差）]`；能从 OCR 解析出代码/持有天数/金额时追加 `[OCR 结构化字段] product_code=…；held_days=…；amount_cny=…`。`/api/health` 新增 `limits.max_attachment_chars`、`features.screenshot_ocr`、`features.screenshot_max_bytes`。
+- Web「问一问」：输入框左侧「截图」按钮 + 附件摘要卡（缩略图、文件名、`9K90055W · 持有 60 天 · ¥30000 · 识别 159 字`、OCR 前 42 字、移除）；发送时带 `attachment_text`；OCR 不可用/失败内联提示。
+- 小程序「问一问」：`wx.chooseMedia` 选图 → `wx.getFileSystemManager().readFile(base64)` → `/api/screenshot` → 附件摘要卡（可移除）；`utils/chat.js` 新增 `buildChatPayload`（仅在有附件时带 `attachment_text`）与 `screenshotSummary`。
+- `agent.yaml` 提示词：纯文本输出约束（禁 Markdown 表格/标题/加粗）；规则 8 强化为必须直接调用 `advise_holding(product=product_code, held_days=held_days, amount_cny=amount_cny)` 并先写「识别到：产品名(代码)｜持有 N 天｜金额」；规则 9 工具返回 `error`/空结果时照实说明、不得保留模板占位符。
+- `mcp_server.advise_holding`：live data-dir 只有 `snapshot.json` 无 `wealth_xingyin.csv` 时，回退读仓库 `local/wealth_xingyin.csv`（仅 `meta.mode == "live"`）；非 live 仍回退合成样例。
+- 设计图与 UX mock（`docs/design/`）：`chat-architecture.{svg,png}`（架构 + 数据流）、`chat-user-flow.{svg,png}`（用户流程）、`chat-ux-mock.html`（Web 三态 + 小程序四屏 + 状态 E 语音 P1.1 设计稿 + 设计决策）及导出 `chat-ux-{mock,web,mp}.png`。
+- 测试：全量 **150 passed**（`tests/test_chat.py` 36 = 原 25 + 截图/附件 11；`tests/js/chat_utils.test.mjs` 11 node:test 子用例）；无头浏览器与真实模型截图端到端已实测（见 `docs/03-CHAT-AGENT.md` 第 5.4 / 6.3 节）。
+
+### Fixed
+- 截图附件在提问气泡中的 chip 对比度不足（白字+半透明底在浅底日志区不可读）→ 改为 `--accent-soft` 底 + 主色文字 + 边框。
+
 ## [0.5.0] - 2027-01-02
 
 ### Added

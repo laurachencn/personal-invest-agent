@@ -24,10 +24,13 @@ from ..config import data_home
 log = logging.getLogger(__name__)
 
 MAX_MESSAGE_CHARS = 500
+MAX_ATTACHMENT_CHARS = 1500
 MAX_HISTORY_TURNS = 6
 MAX_SESSIONS = 64
 DEFAULT_TIMEOUT_S = 150.0
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+DEFAULT_ATTACHMENT_QUESTION = "我发了一张产品截图，请识别是什么产品，并结合我的持仓和换仓规则帮我看看。"
+ATTACHMENT_MARKER = "[用户上传了产品截图，以下为本地 OCR 识别文本（可能有识别误差）]"
 
 TOOL_LABELS: dict[str, str] = {
     "get_portfolio_overview": "查组合概览",
@@ -58,6 +61,47 @@ def validate_message(text: Any, *, max_chars: int = MAX_MESSAGE_CHARS) -> str:
     if len(t) > max_chars:
         raise ChatInputError(f"消息过长（最多 {max_chars} 字）")
     return t
+
+
+def validate_attachment(text: Any, *, max_chars: int = MAX_ATTACHMENT_CHARS) -> str:
+    """Validate the optional OCR text attached to a chat turn (empty is allowed)."""
+    if text is None:
+        return ""
+    if not isinstance(text, str):
+        raise ChatInputError("附件文本格式不正确")
+    t = text.strip()
+    if len(t) > max_chars:
+        raise ChatInputError(f"截图识别文本过长（最多 {max_chars} 字）")
+    return t
+
+
+def _ocr_hints(att: str) -> str:
+    """Extract code / held days / amount from OCR text so small models need not guess."""
+    from ..core.resolver import parse_intake
+
+    h = parse_intake(att)
+    parts = []
+    if h.get("code_hint"):
+        parts.append(f"product_code={h['code_hint']}")
+    if h.get("held_days") is not None:
+        parts.append(f"held_days={h['held_days']}")
+    if h.get("amount_cny") is not None:
+        parts.append(f"amount_cny={h['amount_cny']}")
+    return "；".join(parts)
+
+
+def compose_user_message(message: str, attachment_text: str = "") -> str:
+    """Combine typed question + OCR block + parsed hints for the backend."""
+    msg = (message or "").strip()
+    att = (attachment_text or "").strip()
+    if not att:
+        return msg
+    question = msg or DEFAULT_ATTACHMENT_QUESTION
+    out = f"{question}\n\n{ATTACHMENT_MARKER}\n{att}"
+    hints = _ocr_hints(att)
+    if hints:
+        out += f"\n[OCR 结构化字段] {hints}"
+    return out
 
 
 def sanitize_session_id(value: Any) -> str:
@@ -205,8 +249,17 @@ class ChatEngine:
         return info
 
     # -- turn ---------------------------------------------------------------
-    async def turn(self, message: str, session_id: str) -> AsyncIterator[dict[str, Any]]:
-        """Yield wire events for one user turn. ``message`` must be validated."""
+    async def turn(
+        self, message: str, session_id: str, attachment_text: str = ""
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield wire events for one user turn.
+
+        ``message`` may be empty when ``attachment_text`` (OCR of a product
+        screenshot) is present; the two are composed into one user message.
+        """
+        user_text = compose_user_message(message, attachment_text)
+        if not user_text:
+            raise ChatInputError("消息不能为空")
         history = self.store.history(session_id)
         tool_entries: list[dict[str, Any]] = []
         chunks: list[str] = []
@@ -216,7 +269,7 @@ class ChatEngine:
 
         try:
             async with asyncio.timeout(self.timeout_s):
-                async for raw in self.backend.stream(history, message):
+                async for raw in self.backend.stream(history, user_text):
                     kind = raw.get("type")
                     if kind == "tool":
                         phase = raw.get("phase")
@@ -265,7 +318,7 @@ class ChatEngine:
             yield {"type": "error", "code": "empty", "message": "Agent 没有返回内容，请重试"}
             return
 
-        self.store.append_turn(session_id, message, reply)
+        self.store.append_turn(session_id, user_text, reply)
         yield {
             "type": "done",
             "session_id": session_id,

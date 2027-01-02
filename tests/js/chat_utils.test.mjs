@@ -102,3 +102,23 @@ test('initialChatState has the fields the page binds', () => {
   assert.deepEqual(s.chatMessages, []);
   assert.equal(s.chatSending, false);
 });
+
+test('buildChatPayload adds attachment_text only when present', () => {
+  const plain = chat.buildChatPayload('你好', 's1', '');
+  assert.deepEqual(plain, { message: '你好', session_id: 's1', stream: true });
+  const withAtt = chat.buildChatPayload('', 's2', '  产品代码：9K90055W  ');
+  assert.equal(withAtt.message, '');
+  assert.equal(withAtt.session_id, 's2');
+  assert.equal(withAtt.stream, true);
+  assert.equal(withAtt.attachment_text, '产品代码：9K90055W');
+  const nullAtt = chat.buildChatPayload('q', 's3', null);
+  assert.equal('attachment_text' in nullAtt, false);
+});
+
+test('screenshotSummary formats OCR hints', () => {
+  assert.equal(chat.screenshotSummary(null), '');
+  const s = chat.screenshotSummary({ charset: 'x', chars: 159, code_hint: '9K90055W', held_days: 60, amount_cny: 30000 });
+  assert.equal(s, '9K90055W · 持有 60 天 · ¥30000 · 识别 159 字');
+  const bare = chat.screenshotSummary({ chars: 12, held_days: null, amount_cny: null, code_hint: null });
+  assert.equal(bare, '识别 12 字');
+});

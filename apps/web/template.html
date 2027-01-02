@@ -132,6 +132,17 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
 .chat-form button[disabled]{opacity:.5;cursor:default}
 .chat-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
 .chat-clear{appearance:none;border:0;background:transparent;color:var(--accent);font-size:11px;cursor:pointer;font-family:inherit;padding:4px 0;flex:none}
+.chat-attach-btn{flex:none;appearance:none;background:var(--bg);border:1px solid var(--line);color:var(--ink);font-size:12px;font-family:inherit;padding:0 12px;border-radius:10px;cursor:pointer}
+.chat-attach-btn:hover{border-color:var(--accent);color:var(--accent)}
+.chat-attach-btn[disabled]{opacity:.5;cursor:default}
+.chat-attach-box{display:flex;gap:8px;align-items:center;margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.chat-attach-box[hidden]{display:none}
+.chat-attach-thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--line);flex:none}
+.chat-attach-meta{flex:1;min-width:0;font-size:11px;color:var(--muted);line-height:1.55}
+.chat-attach-meta b{color:var(--ink);font-weight:600}
+.chat-attach-remove{flex:none;appearance:none;border:0;background:transparent;color:var(--muted);font-size:16px;cursor:pointer;padding:2px 6px;line-height:1}
+.chat-msg-attach{display:flex;gap:8px;align-items:center;margin-bottom:5px;padding:5px 9px;border-radius:9px;background:var(--accent-soft);border:1px solid #c9d9f5;font-size:11px;color:var(--accent)}
+.chat-msg-attach img{width:34px;height:34px;object-fit:cover;border-radius:6px;flex:none}
 </style>
 </head>
 <body>
@@ -225,8 +236,18 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
             <div class="chat-suggest" id="chatSuggest"></div>
           </div>
         </div>
+        <div class="chat-attach-box" id="chatAttachBox" hidden>
+          <img class="chat-attach-thumb" id="chatAttachThumb" alt="截图缩略图" />
+          <div class="chat-attach-meta">
+            <b id="chatAttachTitle">产品截图</b>
+            <div id="chatAttachInfo"></div>
+          </div>
+          <button type="button" class="chat-attach-remove" id="chatAttachRemove" title="移除截图">×</button>
+        </div>
         <form class="chat-form" id="chatForm">
-          <input id="chatInput" maxlength="500" autocomplete="off" placeholder="问持仓、缺口、换仓、R2/R3 排名…" />
+          <button type="button" class="chat-attach-btn" id="chatAttachBtn" title="上传产品截图（本地 OCR，仅 macOS 可用）">截图</button>
+          <input type="file" id="chatFile" accept="image/png,image/jpeg,image/bmp,image/tiff,image/heic" hidden />
+          <input id="chatInput" maxlength="500" autocomplete="off" placeholder="问持仓、缺口、换仓、R2/R3 排名…（可附产品截图）" />
           <button type="submit" id="chatSend">发送</button>
         </form>
         <div class="chat-foot">
@@ -649,19 +670,75 @@ const CHAT_REMOTE = location.protocol === 'file:' ? 'http://127.0.0.1:8787' : ''
 let chatSessionId = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 let chatBusy = false;
 let chatSuggestLoaded = false;
+let chatAttachment = null;
 function chatUrl(path){ return CHAT_REMOTE + path; }
 function chatLogEl(){ return document.getElementById('chatLog'); }
 function chatScroll(){ const l = chatLogEl(); if (l) l.scrollTop = l.scrollHeight; }
-function chatAddMsg(role, text){
+function chatAddMsg(role, text, attach){
   const log = chatLogEl();
   const emptyEl = document.getElementById('chatEmpty'); if (emptyEl) emptyEl.style.display = 'none';
   const row = el('div', 'chat-msg ' + role);
   const tools = el('div', 'chat-tools');
   const body = el('div', 'chat-body', text || '');
   if (role === 'assistant') row.appendChild(el('div', 'chat-role', '投研助手'));
+  if (attach) {
+    const a = el('div', 'chat-msg-attach');
+    const img = document.createElement('img'); img.src = attach.previewUrl; img.alt = '产品截图';
+    a.appendChild(img); a.appendChild(document.createTextNode('产品截图 · ' + attach.summary));
+    row.appendChild(a);
+  }
   row.appendChild(tools); row.appendChild(body);
   log.appendChild(row); chatScroll();
   return { row: row, tools: tools, body: body };
+}
+function chatAttachSummary(d){
+  const parts = [];
+  if (d.code_hint) parts.push(d.code_hint);
+  if (d.held_days !== null && d.held_days !== undefined) parts.push('持有 ' + d.held_days + ' 天');
+  if (d.amount_cny !== null && d.amount_cny !== undefined) parts.push('¥' + Number(d.amount_cny).toLocaleString('zh-CN'));
+  parts.push('识别 ' + (d.chars || 0) + ' 字');
+  return parts.join(' · ');
+}
+function renderChatAttachment(){
+  const box = document.getElementById('chatAttachBox');
+  if (!box) return;
+  if (!chatAttachment) { box.hidden = true; return; }
+  box.hidden = false;
+  const thumb = document.getElementById('chatAttachThumb'); if (thumb) thumb.src = chatAttachment.previewUrl;
+  const title = document.getElementById('chatAttachTitle'); if (title) title.textContent = chatAttachment.name || '产品截图';
+  const info = document.getElementById('chatAttachInfo');
+  if (info) info.textContent = chatAttachment.summary + ' · OCR：' + chatAttachment.text.slice(0, 42) + (chatAttachment.text.length > 42 ? '…' : '');
+}
+function clearChatAttachment(){ chatAttachment = null; renderChatAttachment(); }
+async function handleChatFile(file){
+  if (!file) return;
+  const status = document.getElementById('chatStatus');
+  if (file.size > 4 * 1024 * 1024) { if (status) status.textContent = '截图过大（上限 4 MB）'; return; }
+  const btn = document.getElementById('chatAttachBtn'); if (btn) btn.disabled = true;
+  if (status) status.textContent = '正在本地识别截图（macOS Vision，不上传云端）…';
+  try {
+    const dataUrl = await new Promise(function(resolve, reject){
+      const fr = new FileReader();
+      fr.onload = function(){ resolve(fr.result); };
+      fr.onerror = function(){ reject(new Error('读取图片失败')); };
+      fr.readAsDataURL(file);
+    });
+    const b64 = String(dataUrl).slice(String(dataUrl).indexOf(',') + 1);
+    const r = await fetch(chatUrl('/api/screenshot'), {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({ image_base64: b64, filename: file.name || 'shot.png' })
+    });
+    const d = await r.json().catch(function(){ return {}; });
+    if (!r.ok) throw new Error(d.error || ('服务返回 ' + r.status));
+    chatAttachment = { name: file.name || '产品截图', previewUrl: dataUrl, text: d.text || '', summary: chatAttachSummary(d) };
+    renderChatAttachment();
+    if (status) status.textContent = '截图识别完成，可补充问题后发送（也可以直接发送）';
+  } catch (e) {
+    if (status) status.textContent = '截图识别失败：' + (e && e.message ? e.message : e) + '；可直接用文字输入。';
+  } finally {
+    if (btn) btn.disabled = false;
+    const fi = document.getElementById('chatFile'); if (fi) fi.value = '';
+  }
 }
 function chatRenderSuggestions(list){
   const box = document.getElementById('chatSuggest'); if (!box) return;
@@ -725,23 +802,28 @@ function chatApplyEvent(a, ev, status){
 }
 async function askChat(text){
   text = String(text || '').trim();
-  if (!text || chatBusy) return;
+  if (chatBusy) return;
+  const att = chatAttachment;
+  if (!text && !att) return;
   chatBusy = true;
   const input = document.getElementById('chatInput');
   const send = document.getElementById('chatSend');
   const status = document.getElementById('chatStatus');
   if (send) send.disabled = true;
   if (input) input.value = '';
+  clearChatAttachment();
   if (status) status.textContent = '正在连接本地 Agent…';
-  chatAddMsg('user', text);
+  chatAddMsg('user', text || '我发了一张产品截图，请识别是什么产品，并帮我看看。', att ? {previewUrl: att.previewUrl, summary: att.summary} : null);
   const a = chatAddMsg('assistant', '');
   let finished = false;
   const apply = function(ev){ if (!finished) finished = chatApplyEvent(a, ev, status); };
   try {
+    const payload = { message: text, session_id: chatSessionId, stream: true };
+    if (att) payload.attachment_text = att.text;
     const resp = await fetch(chatUrl('/api/chat'), {
       method: 'POST',
       headers: {'content-type': 'application/json', 'Accept': 'text/event-stream'},
-      body: JSON.stringify({ message: text, session_id: chatSessionId, stream: true })
+      body: JSON.stringify(payload)
     });
     if (!resp.ok || !resp.body) {
       let msg = '服务返回 ' + resp.status;
@@ -780,10 +862,19 @@ async function askChat(text){
   const form = document.getElementById('chatForm');
   if (!form) return;
   form.addEventListener('submit', function(e){ e.preventDefault(); const input = document.getElementById('chatInput'); askChat(input ? input.value : ''); });
+  const attachBtn = document.getElementById('chatAttachBtn');
+  const fileInput = document.getElementById('chatFile');
+  if (attachBtn && fileInput) {
+    attachBtn.addEventListener('click', function(){ fileInput.click(); });
+    fileInput.addEventListener('change', function(){ if (fileInput.files && fileInput.files[0]) handleChatFile(fileInput.files[0]); });
+  }
+  const attachRemove = document.getElementById('chatAttachRemove');
+  if (attachRemove) attachRemove.addEventListener('click', clearChatAttachment);
   const clear = document.getElementById('chatClear');
   if (clear) clear.addEventListener('click', function(){
     if (chatBusy) return;
     const old = chatSessionId;
+    clearChatAttachment();
     fetch(chatUrl('/api/session/' + encodeURIComponent(old)), { method: 'DELETE' }).catch(function(){});
     chatSessionId = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     const log = chatLogEl();

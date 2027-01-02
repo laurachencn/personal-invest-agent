@@ -130,6 +130,23 @@ function applyChatEvent(messages, assistantIndex, ev) {
   return { messages: list, status: null };
 }
 
+function buildChatPayload(message, sessionId, attachmentText) {
+  var body = { message: message || '', session_id: sessionId, stream: true };
+  var att = typeof attachmentText === 'string' ? attachmentText.trim() : '';
+  if (att) body.attachment_text = att;
+  return body;
+}
+
+function screenshotSummary(d) {
+  if (!d || typeof d !== 'object') return '';
+  var parts = [];
+  if (d.code_hint) parts.push(String(d.code_hint));
+  if (d.held_days !== null && d.held_days !== undefined) parts.push('持有 ' + d.held_days + ' 天');
+  if (d.amount_cny !== null && d.amount_cny !== undefined) parts.push('¥' + String(d.amount_cny));
+  parts.push('识别 ' + (d.chars || 0) + ' 字');
+  return parts.join(' · ');
+}
+
 function initialChatState() {
   return {
     chatMessages: [],
@@ -147,5 +164,7 @@ module.exports = {
   createUtf8Decoder: createUtf8Decoder,
   parseSseBuffer: parseSseBuffer,
   applyChatEvent: applyChatEvent,
+  buildChatPayload: buildChatPayload,
+  screenshotSummary: screenshotSummary,
   initialChatState: initialChatState
 };

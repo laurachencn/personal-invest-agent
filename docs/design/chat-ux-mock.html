@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>问一问 · UX Mock（Web + 微信小程序）</title>
+<style>
+  :root{--bg:#eef2f9;--card:#fff;--ink:#1f2329;--muted:#6b7280;--soft:#8a9099;--line:#e6e9ef;--accent:#1769e0;--accent-soft:#e8f0fd;--ok:#1e9e5a;--ok-soft:#e7f6ee;--warn:#9a6700;--warn-bg:#fff6e0;--warn-line:#f1e0b8;--up:#d64545}
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  .page{max-width:1280px;margin:0 auto;padding:34px 36px 46px}
+  .kick{font-size:11.5px;letter-spacing:.14em;font-weight:700;color:var(--accent)}
+  h1{font-size:30px;letter-spacing:-.01em;margin:8px 0 8px}
+  .lead{font-size:13.5px;line-height:1.7;color:var(--muted);max-width:900px;margin:0 0 14px}
+  .legend{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:11.5px;color:var(--muted)}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:650;padding:4px 10px;border-radius:999px}
+  .pill.ok{background:var(--accent-soft);color:var(--accent)}
+  .pill.plan{background:var(--ok-soft);color:var(--ok);border:1px dashed #94d3b3}
+  .pill.fail{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-line)}
+  .dot{width:6px;height:6px;border-radius:50%;background:currentColor;display:inline-block}
+  .section-title{display:flex;align-items:baseline;gap:10px;margin:34px 0 12px}
+  .section-title h2{font-size:17px;margin:0}
+  .section-title span{font-size:12px;color:var(--soft)}
+  .shot{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 16px 18px;margin:0 0 16px;box-shadow:0 6px 24px rgba(31,35,41,.05)}
+  figcaption{display:flex;gap:10px;align-items:baseline;font-size:12px;color:var(--muted);margin:0 2px 12px}
+  figcaption b{font-size:13px;color:var(--ink)}
+  /* ---------- browser ---------- */
+  .browser{border:1px solid #dbe0e9;border-radius:14px;overflow:hidden;background:#fff}
+  .bar{display:flex;align-items:center;gap:6px;background:#f6f8fc;border-bottom:1px solid var(--line);padding:9px 12px}
+  .bar i{width:9px;height:9px;border-radius:50%;background:#d7dce5;display:block}
+  .bar i:first-child{background:#f2b8b5}.bar i:nth-child(2){background:#f5d79b}.bar i:nth-child(3){background:#a9d9b8}
+  .bar .url{margin-left:10px;font-size:10.5px;color:var(--soft);background:#fff;border:1px solid var(--line);border-radius:7px;padding:3px 10px;font-family:ui-monospace,Menlo,monospace}
+  .web{padding:16px 20px 18px;background:#f4f6fb}
+  .web-head{display:flex;justify-content:space-between;align-items:flex-start}
+  .eyebrow{font-size:9.5px;letter-spacing:.12em;font-weight:700;color:var(--soft)}
+  .web-head h2{font-size:19px;margin:4px 0 0}
+  .badge{font-size:10.5px;font-weight:650;padding:5px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+  .tabs{display:flex;gap:6px;margin:12px 0 10px;flex-wrap:wrap}
+  .tabs span{font-size:11px;padding:6px 11px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--soft);font-weight:550}
+  .tabs span.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px 14px 12px}
+  .panel h3{font-size:12.5px;margin:0 0 3px}
+  .hint{font-size:10.5px;line-height:1.6;color:var(--soft);margin:0 0 7px}
+  .chat-status{font-size:10.5px;color:var(--muted);min-height:15px;margin:0 0 6px}
+  .chat-status.good{color:var(--accent)}
+  .chat-log{background:#fbfcfe;border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .chat-log.empty{gap:8px}
+  .sugg-title{font-size:10.5px;color:var(--soft)}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chips span{font-size:10.5px;line-height:1.45;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:#fff;color:#374151}
+  .msg{display:flex;flex-direction:column;max-width:86%}
+  .msg.user{align-self:flex-end;align-items:flex-end}
+  .msg.assistant{align-self:flex-start;align-items:flex-start;max-width:94%}
+  .bubble{font-size:11px;line-height:1.65;padding:8px 11px;border-radius:12px;background:#fff;border:1px solid var(--line);white-space:pre-wrap}
+  .msg.user .bubble{background:var(--accent);border-color:var(--accent);color:#fff}
+  .attach-chip{display:flex;align-items:center;gap:7px;font-size:10px;color:var(--accent);background:var(--accent-soft);border:1px solid #c9d9f5;border-radius:9px;padding:5px 8px;margin-bottom:5px}
+  .attach-chip img{width:30px;height:30px;object-fit:cover;border-radius:6px;flex:none}
+  .role{font-size:9.5px;color:var(--soft);margin-bottom:3px}
+  .tools{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:5px}
+  .tool{font-size:9.5px;padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent);font-weight:600}
+  .tool.ok{background:var(--ok-soft);color:var(--ok)}
+  .tool.bad{background:var(--warn-bg);color:var(--warn)}
+  .answer{font-size:11px;line-height:1.68;white-space:normal}
+  .answer p{margin:0 0 5px}
+  .answer .recog{color:#374151;background:#f6f8fc;border:1px solid var(--line);border-radius:8px;padding:5px 8px;margin-bottom:6px;font-size:10.5px}
+  .answer .concl{font-weight:700;font-size:11px}
+  .action{display:inline-block;font-size:10px;font-weight:700;color:var(--warn);background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:999px;padding:1px 8px;margin-right:4px}
+  .answer ul{margin:2px 0 6px;padding-left:16px}
+  .answer li{margin:0 0 2px}
+  .alts{border-top:1px dashed var(--line);padding-top:5px;margin-top:5px}
+  .alt-row{display:flex;gap:6px;align-items:baseline;font-size:10.5px;margin:2px 0}
+  .alt-row b{font-weight:600}
+  .alt-row .num{color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .disclaimer{font-size:9.5px;color:var(--soft);line-height:1.55;border-top:1px solid var(--line);margin-top:6px;padding-top:5px}
+  .attach-box{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:7px 9px;margin-top:9px}
+  .attach-box img{width:40px;height:40px;object-fit:cover;border-radius:7px;border:1px solid var(--line);flex:none}
+  .attach-meta{flex:1;min-width:0;font-size:10px;line-height:1.5;color:var(--muted)}
+  .attach-meta b{font-size:10.5px;color:var(--ink);display:block}
+  .attach-x{color:var(--soft);font-size:14px;padding:0 4px}
+  .composer{display:flex;gap:7px;align-items:center;margin-top:9px}
+  .btn-attach{flex:none;font-size:10.5px;font-weight:600;color:var(--ink);background:#f4f6fb;border:1px solid var(--line);border-radius:9px;padding:9px 12px;white-space:nowrap}
+  .input{flex:1;min-width:0;font-size:11px;color:var(--soft);background:#f4f6fb;border:1px solid var(--line);border-radius:9px;padding:9px 11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .btn-send{flex:none;font-size:10.5px;font-weight:650;color:#fff;background:var(--accent);border-radius:9px;padding:9px 15px}
+  .btn-send.off{background:#c9d6ee}
+  .btn-attach.off{opacity:.55}
+  .foot{display:flex;justify-content:space-between;gap:10px;font-size:9.5px;color:var(--soft);margin-top:7px}
+  .foot .link{color:var(--accent);white-space:nowrap}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:9.5px;background:#f1f5fb;border-radius:4px;padding:1px 4px}
+  /* ---------- states row ---------- */
+  .states{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .state-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px 14px;box-shadow:0 6px 20px rgba(31,35,41,.04)}
+  .state-card .tag{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--soft);margin-bottom:8px}
+  .state-card h4{font-size:12px;margin:0 0 8px}
+  .mini-phone-line{display:flex;gap:7px;align-items:center}
+  .mini-phone-line .input{flex:1}
+  .rec-bar{display:flex;align-items:center;gap:8px;background:#f0faf5;border:1px dashed #94d3b3;border-radius:10px;padding:8px 10px;margin-top:8px}
+  .wave{display:flex;align-items:center;gap:2px;height:22px;flex:none}
+  .wave i{display:block;width:3px;border-radius:2px;background:var(--ok)}
+  .rec-text{flex:1;font-size:10.5px;color:#2f6b52;line-height:1.5}
+  .rec-note{font-size:9.5px;color:var(--soft);margin-top:6px}
+  .err-line{font-size:10.5px;color:var(--warn);background:var(--warn-bg);border:1px solid var(--warn-line);border-radius:9px;padding:7px 9px;line-height:1.55;margin-top:8px}
+  /* ---------- phones ---------- */
+  .phones{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;align-items:start}
+  .phone-wrap{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 12px 16px;box-shadow:0 6px 24px rgba(31,35,41,.05)}
+  .phone-wrap .cap{font-size:11.5px;color:var(--muted);margin:0 2px 10px;line-height:1.5}
+  .phone-wrap .cap b{display:block;font-size:12.5px;color:var(--ink)}
+  .phone{width:320px;margin:0 auto;background:#f4f6fb;border:1px solid #d5dbe6;border-radius:30px;padding:10px 9px 12px;box-shadow:0 12px 28px rgba(31,35,41,.12)}
+  .notch{width:92px;height:16px;background:#1f2329;border-radius:0 0 12px 12px;margin:-10px auto 6px}
+  .statusbar{display:flex;justify-content:space-between;font-size:8.5px;color:#6b7280;padding:0 6px 5px}
+  .mp-head{display:flex;justify-content:space-between;align-items:center;padding:1px 4px 7px}
+  .mp-head .title{font-size:13px;font-weight:700}
+  .mp-head .ver{font-size:8.5px;color:#fff;background:var(--accent);border-radius:999px;padding:2px 7px;font-weight:650}
+  .mp-tabs{display:flex;gap:5px;overflow:hidden;padding:0 2px 6px}
+  .mp-tabs span{flex:none;font-size:9px;padding:4px 8px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--soft)}
+  .mp-tabs span.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .mp-panel{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 9px 9px}
+  .mp-panel .ptitle{font-size:11px;font-weight:700;margin-bottom:3px}
+  .mp-hint{font-size:8.8px;line-height:1.55;color:var(--soft);margin-bottom:6px}
+  .mp-server{font-size:8.6px;line-height:1.5;border-radius:8px;padding:5px 7px;margin-bottom:6px}
+  .mp-server.ok{color:var(--accent);background:var(--accent-soft)}
+  .mp-server.off{color:var(--warn);background:var(--warn-bg)}
+  .mp-empty-title{font-size:9.5px;color:var(--muted);margin:3px 0 5px}
+  .mp-chips{display:flex;flex-direction:column;gap:4px}
+  .mp-chips span{font-size:9px;line-height:1.4;padding:5px 8px;border-radius:9px;background:#f4f6fb;border:1px solid var(--line);color:#374151}
+  .mp-chat{display:flex;flex-direction:column;gap:7px;background:#fbfcfe;border:1px solid var(--line);border-radius:11px;padding:8px}
+  .mp-msg{max-width:92%;font-size:9.4px;line-height:1.6}
+  .mp-msg.user{align-self:flex-end;background:var(--accent);color:#fff;border-radius:10px;padding:6px 8px}
+  .mp-msg.user .attach-chip{background:rgba(255,255,255,.18);font-size:8.6px;padding:4px 6px;margin-bottom:4px}
+  .mp-msg.user .attach-chip img{width:26px;height:26px}
+  .mp-msg.assistant{align-self:flex-start;background:#fff;border:1px solid var(--line);border-radius:10px;padding:7px 8px}
+  .mp-msg .role{font-size:8px;margin-bottom:2px}
+  .mp-tool-row{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px}
+  .mp-tool{font-size:8.2px;padding:1.5px 6px;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-weight:600}
+  .mp-answer .recog{font-size:8.8px;background:#f6f8fc;border:1px solid var(--line);border-radius:6px;padding:4px 6px;margin-bottom:4px}
+  .mp-answer p{margin:0 0 3px}
+  .mp-answer .action{font-size:8.6px;padding:1px 6px}
+  .mp-answer .disclaimer{font-size:8px;margin-top:4px;padding-top:4px}
+  .mp-attach-box{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:5px 7px;margin-top:7px;background:#f7f9fd}
+  .mp-attach-box img{width:32px;height:32px;border-radius:6px;object-fit:cover;flex:none}
+  .mp-attach-box .meta{flex:1;font-size:8.6px;color:var(--muted);line-height:1.45}
+  .mp-attach-box .meta b{display:block;font-size:9px;color:var(--ink)}
+  .mp-attach-box .rm{font-size:8.6px;color:var(--muted);white-space:nowrap}
+  .mp-input-row{display:flex;gap:5px;align-items:center;margin-top:7px}
+  .mp-attach-btn{flex:none;font-size:9px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:9px;padding:8px 9px;white-space:nowrap}
+  .mp-input{flex:1;min-width:0;font-size:9px;color:var(--soft);background:#f4f6fb;border:1px solid var(--line);border-radius:9px;padding:8px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mp-send{flex:none;font-size:9px;font-weight:650;color:#fff;background:var(--accent);border-radius:9px;padding:8px 11px}
+  .mp-send.off{background:#c9d6ee}
+  .mp-foot{display:flex;justify-content:space-between;gap:6px;margin-top:6px;font-size:8.3px;color:var(--soft);line-height:1.45}
+  .mp-foot .link{color:var(--accent);white-space:nowrap}
+  .mp-voice{background:#f0faf5;border:1px dashed #94d3b3;border-radius:11px;padding:8px;margin-top:7px}
+  .mp-voice .vt{font-size:8.8px;color:#2f6b52;line-height:1.55}
+  .mp-voice .hintv{font-size:8.2px;color:var(--soft);margin-top:4px}
+  /* ---------- decisions ---------- */
+  .decisions{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .decision{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 14px}
+  .decision .no{font-size:10px;font-weight:700;color:var(--accent);letter-spacing:.08em}
+  .decision h4{font-size:12.5px;margin:4px 0 5px}
+  .decision p{font-size:11px;line-height:1.65;color:var(--muted);margin:0}
+  .spec{width:100%;border-collapse:collapse;font-size:11px;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+  .spec th,.spec td{text-align:left;padding:8px 11px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.6}
+  .spec th{background:#f6f8fc;font-size:10.5px;color:var(--soft);font-weight:650}
+  .spec tr:last-child td{border-bottom:0}
+  .footnote{font-size:10px;color:var(--soft);line-height:1.6;margin-top:14px}
+  @media (max-width:1100px){.states,.phones,.decisions{grid-template-columns:1fr}.phone{width:340px}}
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="kick">UX MOCK · 问一问（Web + 微信小程序）</div>
+    <h1>「问一问」对话界面 · 设计稿</h1>
+    <p class="lead">把「问持仓、问换仓、问排名」收进一个聊天框：文字为主，产品截图可附（本机 OCR 后先确认再发送），语音计划中。视觉沿用现有单页与小程序（浅色、#1769E0 主色、圆角卡片、底部状态栏）。示例数据为脱敏合成持仓 + 本地快照。</p>
+    <div class="legend">
+      <span class="pill ok"><i class="dot"></i>v0.5 已实现</span><span>文字输入 · 产品截图 OCR · 工具 chip · 流式回答 · 失败提示 · 清空会话</span>
+      <span class="pill plan"><i class="dot"></i>P1.1 设计目标</span><span>语音录音消息 → 本地 ASR（一期用系统听写 / 微信语音转文字）</span>
+    </div>
+  </header>
+
+  <!-- ===================== WEB ===================== -->
+  <div class="section-title"><h2>Web 单页 · 问一问</h2><span>打开 http://127.0.0.1:8787/ 或 file:// 打开 index.html（自动连本地 8787）</span></div>
+
+  <figure class="shot" id="web-empty" style="margin:0 0 16px">
+    <figcaption><b>A · 空状态 + 已识别截图待发送</b><span>截图不直接发出去：先在本机 OCR → 摘要卡（代码 / 持有天数 / 金额 / 识别字数）→ 确认或移除，再发送</span></figcaption>
+    <div class="browser">
+      <div class="bar"><i></i><i></i><i></i><span class="url">http://127.0.0.1:8787/ · 个人研究台</span></div>
+      <div class="web">
+        <div class="web-head">
+          <div><div class="eyebrow">LOCAL RESEARCH DESK · P1</div><h2>个人研究台</h2></div>
+          <span class="badge">本地 demo · 数据 2026-12-31</span>
+        </div>
+        <div class="tabs"><span>体检</span><span>R2 / R3 候选</span><span>穿透</span><span>换仓 · 推荐</span><span class="on">问一问</span><span>口径与来源</span></div>
+        <div class="panel">
+          <h3>问一问 · 本地投研 Agent</h3>
+          <p class="hint">先调用本地只读工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 15–40 秒，请稍候。</p>
+          <div class="chat-status good">截图识别完成，可补充问题后发送（也可以直接发送）</div>
+          <div class="chat-log empty">
+            <div class="sugg-title">可以这样问（点一条试试）：</div>
+            <div class="chips">
+              <span>我的组合有哪些档位缺口？该补什么候选？</span>
+              <span>我持有 9K90055W 已经 60 天，要不要换？</span>
+              <span>R2 理财里安全系数最高的有哪些？</span>
+              <span>我持仓里的银行理财有哪些？近 1 年收益如何？</span>
+              <span>R3 综合推荐里有哪些产品？</span>
+            </div>
+          </div>
+          <div class="attach-box">
+            <img src="../../fixtures/screenshot_switch_sample.png" alt="产品截图缩略图">
+            <div class="attach-meta"><b>screenshot_switch_sample.png</b>9K90055W · 持有 60 天 · ¥30,000 · 识别 159 字 · OCR：我的理财 持有中 R2 中低风险 固定收益类…</div>
+            <span class="attach-x">×</span>
+          </div>
+          <div class="composer">
+            <span class="btn-attach">截图</span>
+            <div class="input">问持仓、缺口、换仓、R2/R3 排名…（可附产品截图）</div>
+            <span class="btn-send">发送</span>
+          </div>
+          <div class="foot"><span>需要本机运行 <code>invest-agent chat-server --data-dir local/live_demo</code>；也可以直接访问 <code>http://127.0.0.1:8787/</code>。</span><span class="link">清空对话</span></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <figure class="shot" id="web-chat" style="margin:0 0 16px">
+    <figcaption><b>B · 对话进行中（截图提问 → 工具证据 → 结论在前）</b><span>用户气泡带截图缩略图；助手消息顶部是工具 chip，正文按「识别到 → 结论 → 理由 → 同类对比 → 替代候选 → 声明」排列</span></figcaption>
+    <div class="browser">
+      <div class="bar"><i></i><i></i><i></i><span class="url">http://127.0.0.1:8787/ · 个人研究台</span></div>
+      <div class="web">
+        <div class="web-head">
+          <div><div class="eyebrow">LOCAL RESEARCH DESK · P1</div><h2>个人研究台</h2></div>
+          <span class="badge">本地 demo · 数据 2026-12-31</span>
+        </div>
+        <div class="tabs"><span>体检</span><span>R2 / R3 候选</span><span>穿透</span><span>换仓 · 推荐</span><span class="on">问一问</span><span>口径与来源</span></div>
+        <div class="panel">
+          <h3>问一问 · 本地投研 Agent</h3>
+          <p class="hint">先调用本地只读工具再回答；只做个人研究记录，不构成投资建议。</p>
+          <div class="chat-status"></div>
+          <div class="chat-log">
+            <div class="msg user">
+              <div class="attach-chip"><img src="../../fixtures/screenshot_switch_sample.png" alt="截图"><span>产品截图 · 9K90055W · 持有 60 天 · ¥30,000 · 识别 159 字</span></div>
+              <div class="bubble">我发了一张产品截图，请识别是什么产品，并帮我看看。</div>
+            </div>
+            <div class="msg assistant">
+              <div class="role">投研助手</div>
+              <div class="tools"><span class="tool ok">✓ 单品换仓体检</span><span class="tool ok">✓ 查产品</span></div>
+              <div class="bubble answer">
+                <div class="recog"><b>识别到：</b>兴银理财稳添利双周盈5号（14天最短持有期）日开固收类理财产品（9K90055W）｜持有 60 天｜30,000 元</div>
+                <p class="concl"><span class="action">换仓候选</span>（按你的规则，不是买卖指令）· as_of 2026-12-31</p>
+                <p><b>理由</b></p>
+                <ul>
+                  <li>同类同期限近 1 年收益分位 0.0%（≤ 30%），低于中位数 1.66pp</li>
+                  <li>同组有 3 只候选近 3 月收益高出当前 ≥ 0.4pp，且处于开放申购 / 募集期</li>
+                </ul>
+                <p><b>同类对比：</b>样本 360 只 · 近 1 年分位 0.0% · 中位数 1.16%</p>
+                <div class="alts">
+                  <p style="margin-bottom:3px"><b>替代候选</b>（同风险 · 同期限档 · 开放申购）</p>
+                  <div class="alt-row"><span class="num">01</span><span><b>兴银理财稳添利月盈86号（9K43086D）</b></span><span class="num">近1年 3.21% · 近3月 1.16%</span></div>
+                  <div class="alt-row"><span class="num">02</span><span><b>兴银理财稳添利月盈86号（9K43086A）</b></span><span class="num">近1年 3.11% · 近3月 1.14%</span></div>
+                  <div class="alt-row"><span class="num">03</span><span><b>兴银理财稳添利月盈86号（9K43086B）</b></span><span class="num">近1年 3.01% · 近3月 1.11%</span></div>
+                </div>
+                <div class="disclaimer">以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现，净值型产品可能亏损；费率、开放日与申购状态以发行机构 / 代销渠道最新公告为准。</div>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <span class="btn-attach">截图</span>
+            <div class="input">接着问：那另外两只的费率呢？</div>
+            <span class="btn-send">发送</span>
+          </div>
+          <div class="foot"><span>已连接 · 127.0.0.1:8787 · 本地模型 llama3.1:8b（CPU 约 30–110 秒 / 轮）</span><span class="link">清空对话</span></div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
+  <!-- input states -->
+  <div class="section-title"><h2>输入区 · 三种状态</h2><span>同一位置渐进展示，不弹窗打断</span></div>
+  <div class="states">
+    <div class="state-card">
+      <div class="tag"><span>状态 1 / 截图识别中</span><span class="pill ok">v0.5</span></div>
+      <h4>上传后立刻显示进行中</h4>
+      <div class="mini-phone-line">
+        <span class="btn-attach off">识别中</span>
+        <div class="input">问持仓、缺口、换仓、R2/R3 排名…</div>
+        <span class="btn-send off">发送</span>
+      </div>
+      <div class="chat-status" style="margin:8px 0 0">正在本地识别截图（macOS Vision，不上传云端）…</div>
+      <div class="rec-note">典型 2 秒；本地 swift 子进程；图片只写临时文件读后即删。</div>
+    </div>
+    <div class="state-card">
+      <div class="tag"><span>状态 2 / 识别失败</span><span class="pill fail">降级</span></div>
+      <h4>失败给原因 + 出口，仍可打字</h4>
+      <div class="mini-phone-line">
+        <span class="btn-attach">截图</span>
+        <div class="input">问持仓、缺口、换仓、R2/R3 排名…</div>
+        <span class="btn-send off">发送</span>
+      </div>
+      <div class="err-line">截图识别失败：当前环境无法调用本地 OCR（仅支持 macOS + swift + tools/ocr.swift）；可直接用文字输入。</div>
+      <div class="rec-note">对应 <code>503 ocr_unavailable</code> / <code>422 no_text</code> / <code>413 too_large</code>。</div>
+    </div>
+    <div class="state-card">
+      <div class="tag"><span>状态 3 / 语音录制</span><span class="pill plan">P1.1 目标</span></div>
+      <h4>长按说话，松开发送</h4>
+      <div class="mini-phone-line">
+        <span class="btn-attach" style="color:var(--ok);border-color:#bfe6d3;background:#f0faf5">语音</span>
+        <div class="input">松开发送 · 上滑取消</div>
+        <span class="btn-send off">发送</span>
+      </div>
+      <div class="rec-bar">
+        <span class="wave"><i style="height:8px"></i><i style="height:15px"></i><i style="height:20px"></i><i style="height:11px"></i><i style="height:17px"></i><i style="height:9px"></i><i style="height:14px"></i><i style="height:6px"></i></span>
+        <span class="rec-text">「我持有 9K90055W 六十天 要不要换」<br>实时转写中…</span>
+      </div>
+      <div class="rec-note">一期语音 = 系统听写 / 微信语音转文字落到文字框（同文字路径）；录音消息 + 本地 ASR 为 P1.1。</div>
+    </div>
+  </div>
+
+  <!-- ===================== MINIPROGRAM ===================== -->
+  <div class="section-title"><h2>微信小程序 · 问一问 tab</h2><span>第 6 个 tab（顶部横滑）；设计宽度 375px，实际内容 320px 框内展示</span></div>
+  <div class="phones">
+    <!-- Phone 1: empty + attach -->
+    <div class="phone-wrap" id="mp-empty">
+      <div class="cap"><b>C · 空状态 + 已识别截图</b>服务状态条 + 建议问题 + 识别摘要卡 + 输入行（截图 / 输入框 / 发送）</div>
+      <div class="phone">
+        <div class="notch"></div>
+        <div class="statusbar"><span>9:41</span><span>5G · 100%</span></div>
+        <div class="mp-head"><span class="title">个人研究台</span><span class="ver">本地 demo</span></div>
+        <div class="mp-tabs"><span>体检</span><span>R2·R3</span><span>穿透</span><span>换仓·推荐</span><span class="on">问一问</span><span>口径</span></div>
+        <div class="mp-panel">
+          <div class="ptitle">问一问 · 本地投研 Agent</div>
+          <div class="mp-hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 15–40 秒。</div>
+          <div class="mp-server ok">本地对话服务已连接 · http://192.168.1.23:8787</div>
+          <div class="mp-empty-title">可以这样问</div>
+          <div class="mp-chips">
+            <span>我的组合有哪些档位缺口？该补什么候选？</span>
+            <span>我持有 9K90055W 已经 60 天，要不要换？</span>
+            <span>R2 理财里安全系数最高的有哪些？</span>
+          </div>
+          <div class="mp-attach-box">
+            <img src="../../fixtures/screenshot_switch_sample.png" alt="截图">
+            <div class="meta"><b>产品截图</b>9K90055W · 持有 60 天 · ¥30000 · 识别 159 字</div>
+            <span class="rm">移除</span>
+          </div>
+          <div class="mp-input-row">
+            <span class="mp-attach-btn">截图</span>
+            <div class="mp-input">问持仓、缺口、换仓…（可附截图）</div>
+            <span class="mp-send">发送</span>
+          </div>
+          <div class="mp-foot"><span>截图识别完成，可补充问题后发送</span><span class="link">清空对话</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phone 2: conversation -->
+    <div class="phone-wrap" id="mp-chat">
+      <div class="cap"><b>D · 对话进行中</b>用户截图消息（缩略图 + 摘要）+ 工具 chip + 结构化回答 + 底部状态 / 清空</div>
+      <div class="phone">
+        <div class="notch"></div>
+        <div class="statusbar"><span>9:41</span><span>5G · 100%</span></div>
+        <div class="mp-head"><span class="title">个人研究台</span><span class="ver">本地 demo</span></div>
+        <div class="mp-tabs"><span>体检</span><span>R2·R3</span><span>穿透</span><span>换仓·推荐</span><span class="on">问一问</span><span>口径</span></div>
+        <div class="mp-panel">
+          <div class="ptitle">问一问 · 本地投研 Agent</div>
+          <div class="mp-hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。</div>
+          <div class="mp-chat">
+            <div class="mp-msg user">
+              <div class="attach-chip"><img src="../../fixtures/screenshot_switch_sample.png" alt="截图"><span>产品截图 · 9K90055W · 持有 60 天 · ¥30000</span></div>
+              我发了一张产品截图，请识别是什么产品，并帮我看看。
+            </div>
+            <div class="mp-msg assistant">
+              <div class="role">投研助手</div>
+              <div class="mp-tool-row"><span class="mp-tool">✓ 单品换仓体检</span><span class="mp-tool">✓ 查产品</span></div>
+              <div class="mp-answer">
+                <div class="recog">识别到：兴银理财稳添利双周盈5号（9K90055W）｜持有 60 天｜30,000 元</div>
+                <p><span class="action">换仓候选</span>（按你的规则，不是买卖指令）· as_of 2026-12-31</p>
+                <p><b>理由：</b>同类同期限近 1 年分位 0.0%（低于中位数 1.66pp）；同组 3 只候选近 3 月收益更高且开放申购。</p>
+                <p><b>同类对比：</b>样本 360 · 分位 0.0% · 中位数 1.16%</p>
+                <p><b>替代候选：</b>稳添利月盈86号（9K43086D，近1年 3.21%）；（9K43086A，3.11%）；</p>
+                <div class="disclaimer">以上为按个人规则的研究记录，不构成投资建议或买卖指令。</div>
+              </div>
+            </div>
+          </div>
+          <div class="mp-input-row">
+            <span class="mp-attach-btn">截图</span>
+            <div class="mp-input">接着问…</div>
+            <span class="mp-send">发送</span>
+          </div>
+          <div class="mp-foot"><span>已连接 · llama3.1:8b · 数据 2026-12-31</span><span class="link">清空对话</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Phone 3: voice P1.1 -->
+    <div class="phone-wrap" id="mp-voice">
+      <div class="cap"><b>E · 语音输入（P1.1 设计目标）</b>长按录音 → 波形 + 实时转写 → 松开发送 / 上滑取消；转成文字后走同一条对话主干</div>
+      <div class="phone">
+        <div class="notch"></div>
+        <div class="statusbar"><span>9:41</span><span>5G · 100%</span></div>
+        <div class="mp-head"><span class="title">个人研究台</span><span class="ver">本地 demo</span></div>
+        <div class="mp-tabs"><span>体检</span><span>R2·R3</span><span>穿透</span><span>换仓·推荐</span><span class="on">问一问</span><span>口径</span></div>
+        <div class="mp-panel">
+          <div class="ptitle">问一问 · 本地投研 Agent</div>
+          <div class="mp-hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。</div>
+          <div class="mp-chat" style="min-height:250px">
+            <div class="mp-msg assistant">
+              <div class="role">投研助手</div>
+              <div class="mp-answer"><p>可以接着问：某只产品要不要换、R2 里安全系数最高的有哪些、组合缺口补什么。</p></div>
+            </div>
+          </div>
+          <div class="mp-voice">
+            <div class="vt"><b>正在听…</b>「我持有九K九零零五五W 六十天 要不要换」</div>
+            <div class="rec-bar" style="margin-top:5px;padding:5px 7px;background:#fff">
+              <span class="wave"><i style="height:7px"></i><i style="height:14px"></i><i style="height:19px"></i><i style="height:10px"></i><i style="height:16px"></i><i style="height:8px"></i><i style="height:13px"></i><i style="height:6px"></i></span>
+              <span class="rec-text" style="font-size:9px">松开发送 · 上滑取消</span>
+            </div>
+            <div class="hintv">一期先用系统听写 / 微信语音转文字；录音上传 + 本地 ASR 为 P1.1。</div>
+          </div>
+          <div class="mp-input-row">
+            <span class="mp-attach-btn" style="background:#f0faf5;color:#1e9e5a">语音中…</span>
+            <div class="mp-input">或直接打字…</div>
+            <span class="mp-send off">发送</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== DECISIONS ===================== -->
+  <div class="section-title"><h2>设计决策</h2><span>为什么这样排，而不是加一个「上传」大按钮或聊天机器人头像</span></div>
+  <div class="decisions">
+    <div class="decision"><div class="no">01 / 输入三通道</div><h4>文字主路径，截图渐进披露，语音后置</h4><p>文字输入始终可用；截图是输入框左侧的次级按钮，选中后先 OCR、先回显、再发送；语音一期复用系统听写，避免引入云端 ASR。</p></div>
+    <div class="decision"><div class="no">02 / 截图确认卡</div><h4>先看清识别结果，再决定要不要问</h4><p>识别摘要（代码 / 持有天数 / 金额 / 字数）直接来自 <code>/api/screenshot</code> 的结构化返回；识别错可移除重来，不会把错图直接送进模型。</p></div>
+    <div class="decision"><div class="no">03 / 工具证据</div><h4>答案上方显示工具 chip</h4><p>让用户知道这条回答查了哪个只读工具（单品换仓体检 / 查产品 / 安全系数排名），失败 chip 变黄并写「失败」，不隐藏工具调用。</p></div>
+    <div class="decision"><div class="no">04 / 回答结构</div><h4>先结论后细节，声明不折叠</h4><p>识别到 → 结论（动作 pill + as_of）→ 理由 → 同类对比 → 替代候选 → 免责声明；排名类问题默认只列前 3 条。</p></div>
+    <div class="decision"><div class="no">05 / 状态不弹窗</div><h4>单行状态栏 + 气泡内错误</h4><p>连接中 / 识别中 / 调用工具 / 整理答案都在输入框上方同一行；失败信息写进对话流（错误气泡）与状态栏，不打断继续输入。</p></div>
+    <div class="decision"><div class="no">06 / 会话与清空</div><h4>一问一答都带 session</h4><p>同页共享 session_id，服务端内存保存最近 6 轮；「清空对话」= DELETE /api/session/{id} + 换新 id + 重拉建议问题。</p></div>
+  </div>
+
+  <div class="section-title"><h2>视觉与适配规范</h2><span>与现有 apps/web/template.html 保持同一套变量</span></div>
+  <table class="spec">
+    <thead><tr><th style="width:140px">项</th><th>规范</th><th style="width:220px">说明</th></tr></thead>
+    <tbody>
+      <tr><td>主色 / 强调</td><td><code>#1769E0</code>（accent）· <code>#E8F0FD</code>（accent-soft）· 链接与发送按钮、工具 chip</td><td>与现有 Web 模板一致</td></tr>
+      <tr><td>状态色</td><td>成功 <code>#1E9E5A</code> · 警告 / 失败 <code>#9A6700</code> / <code>#FFF6E0</code></td><td>失败 chip、错误提示、OCR 不可用</td></tr>
+      <tr><td>圆角 / 边框</td><td>面板 14–16px · 气泡 12px · 输入框 9–10px · 边框 <code>#E6E9EF</code></td><td>卡片式、低阴影</td></tr>
+      <tr><td>字号</td><td>Web 正文 11–12.5px · 小程序正文 9–11px（设计稿折算）· 最小触控高度 36–44px</td><td>390 / 1280 两档视口无横向滚动</td></tr>
+      <tr><td>移动端</td><td>小程序 320px 内容宽：6 个 tab 横滑；输入行「截图 + 输入 + 发送」保持单行；长回答滚动区 318px</td><td>模拟器 / 真机（同 Wi-Fi）</td></tr>
+      <tr><td>减少动效</td><td>流式逐字（Web）· onChunkReceived 增量（小程序）· 无自动轮播</td><td>不影响可读性</td></tr>
+    </tbody>
+  </table>
+
+  <p class="footnote">示例数据：合成持仓（脱敏）+ 本地 live 快照（数据日期 2026-12-31）。截图缩略图使用仓库内合成示意截图 <code>fixtures/screenshot_switch_sample.png</code>（非真实 App 页面）。本 mock 为静态设计稿；已实现部分的交互以 <code>apps/web/index.html</code> 与 <code>apps/miniprogram</code> 为准，协议见 <code>docs/03-CHAT-AGENT.md</code>。</p>
+</div>
+</body>
+</html>

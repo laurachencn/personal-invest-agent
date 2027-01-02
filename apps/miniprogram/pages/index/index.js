@@ -103,7 +103,9 @@ Page({
     chatSuggestions: [],
     chatScrollInto: '',
     chatServerStatus: '',
-    chatServerOk: true
+    chatServerOk: true,
+    chatAttach: null,
+    chatOcrBusy: false
   },
 
   onLoad() {
@@ -168,6 +170,7 @@ Page({
       chatInput: '',
       chatStatus: '',
       chatScrollInto: '',
+      chatAttach: null,
       chatSessionId: chatUtil.newSessionId()
     });
     if (old) {
@@ -175,6 +178,68 @@ Page({
     }
     this.setData({ chatSuggestions: [] });
     this.loadChatSuggestions();
+  },
+
+  chooseScreenshot() {
+    const self = this;
+    if (this.data.chatSending || this.data.chatOcrBusy) return;
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: ['album', 'camera'],
+      sizeType: ['compressed'],
+      success: function (res) {
+        const f = res.tempFiles && res.tempFiles[0];
+        if (!f) return;
+        if (f.size && f.size > 4 * 1024 * 1024) {
+          wx.showToast({ title: '截图不能超过 4MB', icon: 'none' });
+          return;
+        }
+        const m = /\.(png|jpe?g|bmp|heic|tiff?)$/i.exec(f.tempFilePath || '');
+        const filename = m ? ('shot' + m[0].toLowerCase()) : 'shot.jpg';
+        self.setData({ chatOcrBusy: true, chatStatus: '正在本地识别截图（macOS Vision，不上传云端）…' });
+        wx.getFileSystemManager().readFile({
+          filePath: f.tempFilePath,
+          encoding: 'base64',
+          success: function (r) {
+            wx.request({
+              url: self.chatBase() + '/api/screenshot',
+              method: 'POST',
+              timeout: 100000,
+              header: { 'content-type': 'application/json' },
+              data: { image_base64: r.data, filename: filename },
+              success: function (resp) {
+                if (resp.statusCode === 200 && resp.data && resp.data.ok) {
+                  self.setData({
+                    chatOcrBusy: false,
+                    chatAttach: {
+                      preview: f.tempFilePath,
+                      text: resp.data.text || '',
+                      summary: chatUtil.screenshotSummary(resp.data)
+                    },
+                    chatStatus: '截图识别完成，可补充问题后发送（也可以直接发送）'
+                  });
+                } else {
+                  const msg = (resp.data && resp.data.error) ? resp.data.error : ('服务返回 ' + resp.statusCode);
+                  self.setData({ chatOcrBusy: false, chatStatus: '截图识别失败：' + msg + '；可直接用文字输入。' });
+                }
+              },
+              fail: function () {
+                self.setData({ chatOcrBusy: false, chatStatus: '截图上传失败：请确认已启动 chat-server（' + self.chatBase() + '）。' });
+              }
+            });
+          },
+          fail: function () {
+            self.setData({ chatOcrBusy: false, chatStatus: '读取图片失败，请重试或直接文字输入。' });
+          }
+        });
+      }
+    });
+  },
+
+  removeChatAttach() {
+    if (this.data.chatSending) return;
+    this.setData({ chatAttach: null });
   },
 
   applyChatEvent(idx, ev) {
@@ -191,24 +256,29 @@ Page({
 
   sendChat(textArg) {
     if (this.data.chatSending) return;
-    const text = (typeof textArg === 'string' ? textArg : (this.data.chatInput || '')).trim();
-    if (!text) return;
-    if (text.length > 500) {
+    const rawText = (typeof textArg === 'string' ? textArg : (this.data.chatInput || '')).trim();
+    const att = this.data.chatAttach || null;
+    if (!rawText && !att) return;
+    if (rawText.length > 500) {
       wx.showToast({ title: '最多 500 字', icon: 'none' });
       return;
     }
+    const text = rawText || '我发了一张产品截图，请识别是什么产品，并帮我看看。';
     const self = this;
     const sid = this.data.chatSessionId || chatUtil.newSessionId();
     const now = Date.now();
     const aid = 'a' + now;
+    const userMsg = { id: 'u' + now, role: 'user', content: text, tools: [], pending: false, error: '' };
+    if (att) userMsg.attach = { preview: att.preview, summary: att.summary };
     const msgs = this.data.chatMessages.concat([
-      { id: 'u' + now, role: 'user', content: text, tools: [], pending: false, error: '' },
+      userMsg,
       { id: aid, role: 'assistant', content: '', tools: [], pending: true, error: '' }
     ]);
     const idx = msgs.length - 1;
     this.setData({
       chatMessages: msgs,
       chatInput: '',
+      chatAttach: null,
       chatSending: true,
       chatStatus: '正在连接本地 Agent…',
       chatSessionId: sid,
@@ -250,7 +320,7 @@ Page({
         timeout: 200000,
         enableChunked: true,
         header: { 'content-type': 'application/json', 'Accept': 'text/event-stream' },
-        data: { message: text, session_id: sid, stream: true },
+        data: chatUtil.buildChatPayload(rawText, sid, att ? att.text : ''),
         success: function (res) {
           if (res.statusCode !== 200) {
             let msg = '服务返回 ' + res.statusCode;

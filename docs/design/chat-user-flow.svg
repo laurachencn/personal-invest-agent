@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 820" width="1200" height="820" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1769e0"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1e9e5a"/>
+    </marker>
+    <marker id="arrowGray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a9099"/>
+    </marker>
+    <marker id="arrowWarn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b45309"/>
+    </marker>
+    <filter id="shadow" x="-8%" y="-10%" width="116%" height="124%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1f2329" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="820" fill="#f4f6fb"/>
+  <text x="40" y="42" font-size="22" font-weight="700" fill="#1f2329">问一问 · 用户流程（User Flow）</text>
+  <text x="40" y="64" font-size="12.5" fill="#6b7280">从打开 tab 到拿到带工具证据的回答：文字 / 截图（已实现）与语音（P1.1 设计目标）三条输入路径 → 同一条对话主干 → 可追问 / 清空</text>
+
+  <!-- Start -->
+  <rect x="40" y="92" width="190" height="46" rx="23" fill="#1769e0"/>
+  <text x="135" y="120" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle">打开「问一问」tab</text>
+  <path d="M230 115 L270 115" stroke="#1769e0" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+
+  <rect x="276" y="90" width="286" height="50" rx="12" fill="#ffffff" stroke="#e6e9ef"/>
+  <text x="290" y="112" font-size="12.5" font-weight="600" fill="#1f2329">GET /api/suggestions（服务探测）</text>
+  <text x="290" y="130" font-size="11" fill="#6b7280">成功 → 显示 5 条建议问题 + 已连接状态</text>
+
+  <rect x="596" y="90" width="300" height="50" rx="12" fill="#fff6e0" stroke="#f1e0b8" stroke-dasharray="5 3"/>
+  <text x="610" y="112" font-size="12" font-weight="600" fill="#9a6700">离线分支：显示未连接提示 + 3 条兜底建议</text>
+  <text x="610" y="129" font-size="10.5" fill="#6b4e00">只填入输入框；不会自动发起请求</text>
+  <path d="M562 115 L588 115" stroke="#b45309" stroke-width="1.6" fill="none" marker-end="url(#arrowWarn)" stroke-dasharray="4 3"/>
+
+  <!-- three input lanes -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="186" width="300" height="150" rx="16" fill="#ffffff" stroke="#e6e9ef"/>
+  </g>
+  <text x="58" y="212" font-size="13" font-weight="700" fill="#1f2329">① 文字输入</text>
+  <text x="58" y="236" font-size="11.5" fill="#4b5563">• 输入框：≤500 字；Enter / 发送</text>
+  <text x="58" y="256" font-size="11.5" fill="#4b5563">• 点建议 chip 直接发送</text>
+  <text x="58" y="276" font-size="11.5" fill="#4b5563">• 示例：我持有 9K90055W 已经 60 天，要不要换？</text>
+  <text x="58" y="300" font-size="10.5" fill="#8a9099">前端：chatInput → askChat(text)</text>
+  <text x="58" y="318" font-size="10.5" fill="#8a9099">消息体：{ message, session_id, stream:true }</text>
+
+  <g filter="url(#shadow)">
+    <rect x="372" y="186" width="380" height="150" rx="16" fill="#ffffff" stroke="#b9d0f7"/>
+  </g>
+  <text x="390" y="212" font-size="13" font-weight="700" fill="#1f2329">② 截图输入 <tspan fill="#1769e0" font-size="11" font-weight="600">（v0.5 已实现，需 macOS OCR）</tspan></text>
+  <text x="390" y="236" font-size="11.5" fill="#4b5563">点「截图」→ 选图（png/jpg/bmp/heic，≤4 MB）</text>
+  <text x="390" y="256" font-size="11.5" fill="#4b5563">POST /api/screenshot → 本地 Vision OCR（≈2 s）→ 临时图片即删</text>
+  <text x="390" y="276" font-size="11.5" fill="#4b5563">显示识别卡片：<tspan font-weight="600" fill="#1769e0">9K90055W · 持有 60 天 · ¥30,000 · 识别 159 字</tspan></text>
+  <text x="390" y="296" font-size="11.5" fill="#4b5563">可补充问题或直接发送；attachment_text ≤1500 字</text>
+  <text x="390" y="318" font-size="10.5" fill="#8a9099">消息体：{ message, attachment_text, session_id, stream:true }</text>
+
+  <g filter="url(#shadow)">
+    <rect x="784" y="186" width="376" height="150" rx="16" fill="#ffffff" stroke="#bfe6d3" stroke-dasharray="6 4"/>
+  </g>
+  <text x="802" y="212" font-size="13" font-weight="700" fill="#1f2329">③ 语音输入 <tspan fill="#1e9e5a" font-size="11" font-weight="600">（P1.1 设计目标）</tspan></text>
+  <text x="802" y="236" font-size="11.5" fill="#4b5563">一期：用手机 / 电脑系统听写（或微信语音转文字）</text>
+  <text x="802" y="256" font-size="11.5" fill="#4b5563">→ 落到文字输入框，与 ① 完全同路径（无额外接口）</text>
+  <text x="802" y="278" font-size="11.5" fill="#4b5563">目标：长按录音 → 波形 + 实时转写 → 松手发送</text>
+  <text x="802" y="298" font-size="11.5" fill="#4b5563">录音上传 → 本地 ASR（不上云）→ 文本</text>
+  <text x="802" y="320" font-size="10.5" fill="#8a9099">本地方案待定：[待核实: whisper.cpp / macOS Speech 实测后选型]</text>
+
+  <!-- merge bus -->
+  <path d="M190 336 L190 380" stroke="#1769e0" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <path d="M562 336 L562 372 L190 372" stroke="#1769e0" stroke-width="2" fill="none"/>
+  <path d="M972 336 L972 372 L562 372" stroke="#1e9e5a" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+  <text x="590" y="365" font-size="10.5" fill="#6b7280">三条输入路径 → 同一条对话主干（POST /api/chat，SSE）</text>
+
+  <!-- main spine -->
+  <g filter="url(#shadow)">
+    <rect x="40" y="410" width="250" height="128" rx="16" fill="#ffffff" stroke="#c9d9f5" stroke-width="1.5"/>
+  </g>
+  <rect x="40" y="410" width="250" height="34" rx="16" fill="#e8f0fd"/>
+  <text x="56" y="432" font-size="12.5" font-weight="700" fill="#1769e0">POST /api/chat（SSE）</text>
+  <text x="56" y="462" font-size="11.5" fill="#4b5563">校验 message / attachment / session_id</text>
+  <text x="56" y="481" font-size="11.5" fill="#4b5563">全局锁：等 45 s → error busy（503）</text>
+  <text x="56" y="500" font-size="11.5" fill="#4b5563">通过 → 立即回 <tspan font-family="ui-monospace, Menlo, monospace">start</tspan> 事件</text>
+  <text x="56" y="521" font-size="10.5" fill="#8a9099">参数非法：400 bad_request（不进入生成）</text>
+
+  <path d="M290 470 L312 470" stroke="#1769e0" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+
+  <g filter="url(#shadow)">
+    <rect x="318" y="410" width="250" height="128" rx="16" fill="#ffffff" stroke="#e6e9ef"/>
+  </g>
+  <text x="334" y="436" font-size="12.5" font-weight="700" fill="#1f2329">Agent 调只读工具</text>
+  <text x="334" y="460" font-size="11.5" fill="#4b5563">ms-agent → Ollama（≤150 s）</text>
+  <text x="334" y="479" font-size="11.5" fill="#4b5563">MCP stdio：9 个只读工具</text>
+  <text x="334" y="498" font-size="11.5" fill="#4b5563">事件：tool start → done（✓ / ✗）</text>
+  <text x="334" y="520" font-size="10.5" fill="#8a9099">前端在答案上方显示工具 chip</text>
+
+  <path d="M568 470 L590 470" stroke="#1769e0" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+
+  <g filter="url(#shadow)">
+    <rect x="596" y="410" width="240" height="128" rx="16" fill="#ffffff" stroke="#e6e9ef"/>
+  </g>
+  <text x="612" y="436" font-size="12.5" font-weight="700" fill="#1f2329">流式输出</text>
+  <text x="612" y="460" font-size="11.5" fill="#4b5563">delta：答案逐字追加（打字机）</text>
+  <text x="612" y="479" font-size="11.5" fill="#4b5563">底部状态：正在调用工具 / 整理答案…</text>
+  <text x="612" y="498" font-size="11.5" fill="#4b5563">自动滚动到底部</text>
+  <text x="612" y="520" font-size="10.5" fill="#8a9099">Web：ReadableStream；小程序：onChunkReceived</text>
+
+  <path d="M836 470 L858 470" stroke="#1769e0" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+
+  <g filter="url(#shadow)">
+    <rect x="864" y="410" width="296" height="128" rx="16" fill="#ffffff" stroke="#e6e9ef"/>
+  </g>
+  <text x="880" y="436" font-size="12.5" font-weight="700" fill="#1f2329">done：完整回答</text>
+  <text x="880" y="460" font-size="11.5" fill="#4b5563">• reply 全文（覆盖流式内容）</text>
+  <text x="880" y="479" font-size="11.5" fill="#4b5563">• tools[] 工具证据 · meta{as_of, mode, disclaimer}</text>
+  <text x="880" y="498" font-size="11.5" fill="#4b5563">• 成功才写内存历史（≤6 轮，≤64 会话）</text>
+  <text x="880" y="520" font-size="10.5" fill="#1e9e5a">回答必须带：工具证据 + 免责声明</text>
+
+  <!-- follow up / clear -->
+  <path d="M1012 538 L1012 570" stroke="#1769e0" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <rect x="700" y="576" width="460" height="48" rx="12" fill="#e8f0fd" stroke="#b9d0f7"/>
+  <text x="716" y="597" font-size="12" font-weight="600" fill="#1769e0">追问：同一 session_id 带上最近 6 轮历史（可接着问「那第二只呢？」）</text>
+  <text x="716" y="614" font-size="10.8" fill="#4b5563">清空：DELETE /api/session/{id} → 清空历史 → 生成新 session_id → 重拉建议问题</text>
+
+  <!-- failures -->
+  <text x="40" y="650" font-size="13" font-weight="700" fill="#1f2329">失败与降级（全部转成可读提示，不静默失败）</text>
+  <rect x="40" y="664" width="212" height="92" rx="12" fill="#fff6e0" stroke="#f1e0b8"/>
+  <text x="54" y="686" font-size="11.5" font-weight="600" fill="#9a6700">未连上服务 / 网络断开</text>
+  <text x="54" y="705" font-size="10.8" fill="#6b4e00">提示先运行 chat-server，给出地址</text>
+  <text x="54" y="721" font-size="10.8" fill="#6b4e00">与「不校验合法域名」/ 同 Wi-Fi 指引</text>
+  <text x="54" y="739" font-size="10.8" fill="#6b4e00">error code: network / http_4xx</text>
+
+  <rect x="266" y="664" width="212" height="92" rx="12" fill="#fff6e0" stroke="#f1e0b8"/>
+  <text x="280" y="686" font-size="11.5" font-weight="600" fill="#9a6700">截图 OCR 失败</text>
+  <text x="280" y="705" font-size="10.8" fill="#6b4e00">503 ocr_unavailable（非 macOS）</text>
+  <text x="280" y="721" font-size="10.8" fill="#6b4e00">422 no_text（没识别出文字）</text>
+  <text x="280" y="739" font-size="10.8" fill="#6b4e00">→ 状态栏提示，仍可打字提问</text>
+
+  <rect x="492" y="664" width="212" height="92" rx="12" fill="#fff6e0" stroke="#f1e0b8"/>
+  <text x="506" y="686" font-size="11.5" font-weight="600" fill="#9a6700">模型 / MCP 不可达</text>
+  <text x="506" y="705" font-size="10.8" fill="#6b4e00">error code: upstream（502）</text>
+  <text x="506" y="721" font-size="10.8" fill="#6b4e00">提示检查 ollama serve / 模型名</text>
+  <text x="506" y="739" font-size="10.8" fill="#6b4e00">本轮不写历史，可重试</text>
+
+  <rect x="718" y="664" width="212" height="92" rx="12" fill="#fff6e0" stroke="#f1e0b8"/>
+  <text x="732" y="686" font-size="11.5" font-weight="600" fill="#9a6700">超时（&gt;150 s）</text>
+  <text x="732" y="705" font-size="10.8" fill="#6b4e00">error code: timeout（504）</text>
+  <text x="732" y="721" font-size="10.8" fill="#6b4e00">提示重试或换更具体的问题</text>
+  <text x="732" y="739" font-size="10.8" fill="#6b4e00">不写历史 / 不污染下一轮</text>
+
+  <rect x="944" y="664" width="216" height="92" rx="12" fill="#fff6e0" stroke="#f1e0b8"/>
+  <text x="958" y="686" font-size="11.5" font-weight="600" fill="#9a6700">忙 / 空回复</text>
+  <text x="958" y="705" font-size="10.8" fill="#6b4e00">busy（503）：另一条正在生成</text>
+  <text x="958" y="721" font-size="10.8" fill="#6b4e00">empty（502）：模型无输出</text>
+  <text x="958" y="739" font-size="10.8" fill="#6b4e00">→ 提示稍后重试 / 重发</text>
+
+  <text x="40" y="790" font-size="10.5" fill="#8a9099">实现位置：apps/web/template.html · apps/miniprogram/pages/index/* · src/invest_agent/chat/*.py · 协议见 docs/03-CHAT-AGENT.md</text>
+  <text x="1160" y="790" font-size="10.5" fill="#8a9099" text-anchor="end">个人研究台 · 不构成投资建议</text>
+</svg>

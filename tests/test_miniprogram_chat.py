@@ -38,18 +38,21 @@ def test_miniprogram_chat_tab_wiring():
     assert "chatMessages" in wxml and "chatInput" in wxml
 
     # every handler bound in the chat markup exists on the Page
-    handlers = ["onChatInput", "onSuggestionTap", "sendChat", "clearChat"]
+    handlers = ["onChatInput", "onSuggestionTap", "sendChat", "clearChat", "chooseScreenshot", "removeChatAttach"]
     for h in handlers:
         assert re.search(rf'bind(?:tap|input|confirm)="{h}"', wxml), f"wxml missing handler {h}"
         assert re.search(rf"^\s+{h}\(", js, re.M), f"index.js missing method {h}"
 
     # streaming + non-streaming fallbacks are wired
     assert "enableChunked" in js and "onChunkReceived" in js
-    assert "/api/chat" in js and "/api/suggestions" in js
+    assert "/api/chat" in js and "/api/suggestions" in js and "/api/screenshot" in js
+    utils_js = (MP / "utils" / "chat.js").read_text(encoding="utf-8")
+    assert "wx.chooseMedia" in js and "buildChatPayload" in js and "attachment_text" in utils_js
+    assert "chatAttach" in wxml
     assert "chatUtil.parseSseBuffer" in js
 
     # CSS for the new elements exists
-    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip"):
+    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach"):
         assert cls in wxss
 
     # repo copy keeps the local default URL only (no real device IP / no secrets)
