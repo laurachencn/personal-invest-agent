@@ -1,4 +1,12 @@
 const snapshot = require('../../data/snapshot.js');
+const chatConfig = require('../../config.js');
+const chatUtil = require('../../utils/chat.js');
+
+const DEFAULT_SUGGESTIONS = [
+  '我的组合有哪些档位缺口？该补什么候选？',
+  'R2 理财里安全系数最高的有哪些？',
+  '我持仓里的银行理财有哪些？近 1 年收益如何？'
+];
 
 function pct(v) {
   if (v === null || v === undefined || isNaN(Number(v))) return '—';
@@ -86,15 +94,189 @@ Page({
     rankingChannelsText: '',
     rankingIssuers: [],
     rankingGroups: [],
-    rankingDisclaimer: ''
+    rankingDisclaimer: '',
+    chatMessages: [],
+    chatInput: '',
+    chatSending: false,
+    chatStatus: '',
+    chatSessionId: '',
+    chatSuggestions: [],
+    chatScrollInto: '',
+    chatServerStatus: '',
+    chatServerOk: true
   },
 
   onLoad() {
+    this.setData({ chatSessionId: chatUtil.newSessionId() });
     this.buildView();
   },
 
   switchTab(e) {
-    this.setData({ tab: e.currentTarget.dataset.tab });
+    const tab = e.currentTarget.dataset.tab;
+    this.setData({ tab: tab });
+    if (tab === 'chat') this.loadChatSuggestions();
+  },
+
+  chatBase() {
+    return String(chatConfig.chatApiBase || '').replace(/\/+$/, '');
+  },
+
+  chatOffline(status) {
+    this.setData({
+      chatSuggestions: DEFAULT_SUGGESTIONS,
+      chatServerOk: false,
+      chatServerStatus: '未连接本地对话服务（' + this.chatBase() + '）：请先在电脑端运行 invest-agent chat-server --data-dir local/live_demo' + (status ? '；' + status : '') + '。模拟器需勾选“不校验合法域名”，真机需同一 Wi-Fi 并在 config.js 配电脑局域网 IP。'
+    });
+  },
+
+  loadChatSuggestions() {
+    const self = this;
+    if (this.data.chatSuggestions.length > 0) return;
+    wx.request({
+      url: this.chatBase() + '/api/suggestions',
+      method: 'GET',
+      timeout: 5000,
+      success: function (res) {
+        if (res.statusCode === 200 && res.data && res.data.suggestions && res.data.suggestions.length) {
+          self.setData({
+            chatSuggestions: res.data.suggestions,
+            chatServerOk: true,
+            chatServerStatus: '本地对话服务已连接 · ' + self.chatBase()
+          });
+        } else {
+          self.chatOffline('状态码 ' + res.statusCode);
+        }
+      },
+      fail: function () { self.chatOffline(''); }
+    });
+  },
+
+  onChatInput(e) {
+    this.setData({ chatInput: e.detail.value });
+  },
+
+  onSuggestionTap(e) {
+    const q = e.currentTarget.dataset.q;
+    if (q) this.sendChat(q);
+  },
+
+  clearChat() {
+    if (this.data.chatSending) return;
+    const old = this.data.chatSessionId;
+    this.setData({
+      chatMessages: [],
+      chatInput: '',
+      chatStatus: '',
+      chatScrollInto: '',
+      chatSessionId: chatUtil.newSessionId()
+    });
+    if (old) {
+      wx.request({ url: this.chatBase() + '/api/session/' + old, method: 'DELETE', fail: function () {} });
+    }
+    this.setData({ chatSuggestions: [] });
+    this.loadChatSuggestions();
+  },
+
+  applyChatEvent(idx, ev) {
+    const res = chatUtil.applyChatEvent(this.data.chatMessages, idx, ev);
+    const patch = { chatMessages: res.messages };
+    if (res.status !== null && res.status !== undefined) patch.chatStatus = res.status;
+    if (ev.type === 'done' || ev.type === 'error') {
+      patch.chatSending = false;
+      const msg = res.messages[idx] || {};
+      patch.chatScrollInto = 'msg-' + msg.id;
+    }
+    this.setData(patch);
+  },
+
+  sendChat(textArg) {
+    if (this.data.chatSending) return;
+    const text = (typeof textArg === 'string' ? textArg : (this.data.chatInput || '')).trim();
+    if (!text) return;
+    if (text.length > 500) {
+      wx.showToast({ title: '最多 500 字', icon: 'none' });
+      return;
+    }
+    const self = this;
+    const sid = this.data.chatSessionId || chatUtil.newSessionId();
+    const now = Date.now();
+    const aid = 'a' + now;
+    const msgs = this.data.chatMessages.concat([
+      { id: 'u' + now, role: 'user', content: text, tools: [], pending: false, error: '' },
+      { id: aid, role: 'assistant', content: '', tools: [], pending: true, error: '' }
+    ]);
+    const idx = msgs.length - 1;
+    this.setData({
+      chatMessages: msgs,
+      chatInput: '',
+      chatSending: true,
+      chatStatus: '正在连接本地 Agent…',
+      chatSessionId: sid,
+      chatScrollInto: 'msg-' + aid
+    });
+
+    let finished = false;
+    let buf = '';
+    const base = this.chatBase();
+    const decoder = chatUtil.createUtf8Decoder();
+
+    function applyEvent(ev) {
+      if (finished) return;
+      if (ev.type === 'done' || ev.type === 'error') finished = true;
+      self.applyChatEvent(idx, ev);
+    }
+
+    function consumeText(txt) {
+      const parsed = chatUtil.parseSseBuffer(buf, txt);
+      buf = parsed.rest;
+      parsed.events.forEach(applyEvent);
+    }
+
+    function failWith(message, code) {
+      if (finished) return;
+      applyEvent({ type: 'error', code: code || 'network', message: message });
+    }
+
+    function networkHint(err) {
+      const detail = err && err.errMsg ? err.errMsg : '';
+      return '连接失败' + (detail ? '（' + detail + '）' : '') + '：请确认电脑端已运行 invest-agent chat-server（地址 ' + base + '），模拟器勾选“不校验合法域名”，真机需同一 Wi-Fi 且 config.js 为电脑局域网 IP';
+    }
+
+    let task;
+    try {
+      task = wx.request({
+        url: base + '/api/chat',
+        method: 'POST',
+        timeout: 200000,
+        enableChunked: true,
+        header: { 'content-type': 'application/json', 'Accept': 'text/event-stream' },
+        data: { message: text, session_id: sid, stream: true },
+        success: function (res) {
+          if (res.statusCode !== 200) {
+            let msg = '服务返回 ' + res.statusCode;
+            if (res.data && res.data.error) msg = res.data.error;
+            failWith(msg, 'http_' + res.statusCode);
+            return;
+          }
+          if (!finished) {
+            if (typeof res.data === 'string') consumeText(res.data);
+            else if (res.data instanceof ArrayBuffer) consumeText(chatUtil.createUtf8Decoder().decode(res.data));
+            if (!finished) failWith('服务未返回完整结果，请重试', 'incomplete');
+          }
+        },
+        fail: function (err) { failWith(networkHint(err), 'network'); }
+      });
+    } catch (err) {
+      failWith('无法发起请求：' + (err && err.message ? err.message : String(err)), 'network');
+      return;
+    }
+    if (task && typeof task.onChunkReceived === 'function') {
+      task.onChunkReceived(function (res) {
+        if (!res || !res.data) return;
+        const txt = decoder.decode(res.data);
+        if (txt) consumeText(txt);
+      });
+    }
   },
 
   buildView() {

@@ -105,3 +105,133 @@ def test_advise_holding(mcp_env):
     assert "error" in miss or miss.get("need_confirm")
     bad = _load(mcp_env.advise_holding("W_R2_001", -1))
     assert "error" in bad
+
+
+# --------------------------------------------------------------------------- chat tools (ranking / holding advice)
+
+
+def _rank_item(code, name, channel, safety, risk="R2", tenor="每日开放"):
+    return {
+        "product_code": code, "product_name": name, "manager": "测试理财", "tier_key": "A",
+        "channel": channel, "risk_level": risk, "tenor": tenor, "product_type": "固定收益类",
+        "safety": safety, "ret_12m": 2.7, "perf_pct": 95.0, "rate_value": None, "rate_basis": "",
+        "purchase_status": "开放申购",
+    }
+
+
+RANKING_FIX = {
+    "as_of": "2027-01-02",
+    "method": {"ranking_rule": "安全系数降序；并列时近1年收益分位高者优先"},
+    "channels": {"兴银理财官网": {"in_sale": 10, "R2": 8, "R3": 2}, "浦发银行代销": {"in_sale": 5, "R2": 5, "R3": 0}},
+    "issuers": [{"manager": "中银理财", "tier_key": "S", "in_sale": 4}],
+    "sections": [
+        {"risk_level": "R2", "tenor": "每日开放", "items": [
+            _rank_item("BOC001", "中银B", "中银理财官网", 92.0),
+            _rank_item("BOC002", "中银C", "中银理财官网", 91.0),
+            _rank_item("9K810012", "兴银A", "兴银理财官网", 90.0),
+        ]},
+        {"risk_level": "R2", "tenor": "8-30天", "items": [_rank_item("SPDB01", "浦发A", "浦发银行代销", 89.0, tenor="8-30天")]},
+        {"risk_level": "R3", "tenor": "每日开放", "items": [_rank_item("R3A", "R3产品", "兴银理财官网", 78.0, risk="R3")]},
+    ],
+    "boards": [
+        {"channel": "浦发银行代销", "risk_level": "R2", "tenor": "8-30天", "total": 12,
+         "items": [_rank_item("SPDB01", "浦发A", "浦发银行代销", 89.0, tenor="8-30天")]},
+        {"channel": "兴银理财官网", "risk_level": "R2", "tenor": "每日开放", "total": 30,
+         "items": [_rank_item("9K810012", "兴银A", "兴银理财官网", 90.0)]},
+    ],
+    "disclaimer": "安全系数为个人规则评分，不构成投资建议。",
+}
+
+ADVICE_FIX = {
+    "items": [{
+        "held_days": 60, "action": "switch_candidate", "action_label": "换仓候选",
+        "reasons": ["同类同期限近1年收益分位 0.0%（<= 30%）"], "notes": [],
+        "product": {"product_code": "9K90055W", "product_name": "兴银产品A", "channel": "兴银理财官网"},
+        "peer_stats": {"peer_count": 20, "percentile": 10.0, "peer_median": 1.2},
+        "alternatives": [{
+            "product_code": "9K43086D", "product_name": "替代A", "short_name": "短A", "risk_level": "R2",
+            "tenor_group": "8-30天", "purchase_status": "开放申购", "ret_1m": 0.3, "ret_3m": 1.1,
+            "ret_6m": 1.5, "ret_12m": 3.1, "management_fee": 0.05, "sales_fee": 0.1,
+            "redemption_fee": 0.0, "custody_fee": 0.03,
+        }],
+        "disclaimer": "换仓候选不构成投资建议。",
+    }],
+    "skipped": [],
+    "note": "",
+}
+
+
+@pytest.fixture()
+def mcp_env_ranked(sample_snapshot, tmp_path, monkeypatch):
+    import copy
+
+    snap = copy.deepcopy(sample_snapshot["snap"])
+    snap["ranking"] = RANKING_FIX
+    snap["advice"] = ADVICE_FIX
+    (tmp_path / "snapshot.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("INVEST_AGENT_HOME", str(tmp_path))
+    from invest_agent import mcp_server
+
+    return mcp_server
+
+
+def test_get_wealth_ranking_top_and_limits(mcp_env_ranked):
+    out = _load(mcp_env_ranked.get_wealth_ranking(risk_level="r2", limit=2))
+    assert [i["product_code"] for i in out["top"][:2]] == ["BOC001", "BOC002"]  # safety desc, deduped
+    assert all(i["risk_level"] == "R2" for i in out["top"])
+    assert "sections" not in out and "boards" not in out  # compact by default
+    assert out["disclaimer"] and "安全系数" in out["ranking_rule"]
+    # tenor fuzzy filter ("每日" matches 每日开放) -> cross-channel sections
+    out2 = _load(mcp_env_ranked.get_wealth_ranking(tenor="每日"))
+    assert len(out2["sections"]) == 2 and all(s["tenor"] == "每日开放" for s in out2["sections"])
+    # R3 only
+    out3 = _load(mcp_env_ranked.get_wealth_ranking(risk_level="R3"))
+    assert [i["product_code"] for i in out3["top"]] == ["R3A"]
+    # unknown filters are ignored, not fatal (7B models sometimes guess values)
+    out4 = _load(mcp_env_ranked.get_wealth_ranking(risk_level="R2", channel="R2", tenor="3年"))
+    assert out4["filters"]["channel"] is None and out4["filters"]["tenor"] is None
+    assert {"channel=R2", "tenor=3年"} <= set(out4.get("ignored_filters", []))
+    assert out4["top"]
+    # by_tenor only when no risk/tenor/channel filter
+    out5 = _load(mcp_env_ranked.get_wealth_ranking())
+    assert "每日开放" in out5["by_tenor"] and "8-30天" in out5["by_tenor"]
+    # limit bounds (with tenor -> sections)
+    assert len(_load(mcp_env_ranked.get_wealth_ranking(risk_level="R2", tenor="每日开放", limit=0))["sections"][0]["items"]) == 1
+    assert len(_load(mcp_env_ranked.get_wealth_ranking(risk_level="R2", tenor="每日开放", limit=999))["sections"][0]["items"]) == 3
+
+
+def test_get_wealth_ranking_channel_boards(mcp_env_ranked):
+    out = _load(mcp_env_ranked.get_wealth_ranking(risk_level="R2", channel="浦发"))
+    assert len(out["boards"]) == 1
+    b = out["boards"][0]
+    assert b["tenor"] == "8-30天" and b["total"] == 12
+    assert b["items"][0]["product_code"] == "SPDB01"
+    assert [i["product_code"] for i in out["top"]] == ["SPDB01"]
+    # non-existent filter -> explicit note, not invented rows
+    none = _load(mcp_env_ranked.get_wealth_ranking(risk_level="R4"))
+    assert none["top"] == [] and "没有匹配" in none["note"]
+
+
+def test_get_wealth_ranking_without_ranking(mcp_env):
+    out = _load(mcp_env.get_wealth_ranking())
+    assert "error" in out and "hint" in out
+
+
+def test_get_holding_advice_full_and_filter(mcp_env_ranked):
+    out = _load(mcp_env_ranked.get_holding_advice())
+    assert out["match_count"] == 1
+    it = out["items"][0]
+    assert it["product_code"] == "9K90055W" and it["action_label"] == "换仓候选"
+    assert it["held_days"] == 60 and it["reasons"]
+    assert it["peer_stats"]["peer_count"] == 20
+    assert it["alternatives"][0]["product_code"] == "9K43086D"
+    assert it["disclaimer"]
+    filtered = _load(mcp_env_ranked.get_holding_advice("9k9005"))
+    assert filtered["match_count"] == 1
+    missing = _load(mcp_env_ranked.get_holding_advice("NOT_EXIST"))
+    assert missing["match_count"] == 0 and "hint" in missing
+
+
+def test_get_holding_advice_without_items(mcp_env):
+    out = _load(mcp_env.get_holding_advice())
+    assert out["items"] == [] and "hint" in out

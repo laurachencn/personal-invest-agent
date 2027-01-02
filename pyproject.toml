@@ -1,6 +1,6 @@
 [project]
 name = "personal-invest-agent"
-version = "0.4.0"
+version = "0.5.0"
 description = "Personal local investment research agent: portfolio x-ray, R2/R3 product shelf and returns, gap candidates. Local-only, not investment advice."
 readme = "README.md"
 license = { text = "MIT" }
@@ -11,10 +11,12 @@ dependencies = [
   "akshare>=1.21",
   "mcp>=2.0",
   "ms-agent==1.7.1",
+  "starlette>=0.37",
+  "uvicorn>=0.30",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "httpx>=0.27"]
 
 [project.scripts]
 invest-agent = "invest_agent.cli:main"

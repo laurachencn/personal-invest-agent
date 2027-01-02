@@ -20,6 +20,7 @@
     <view class="tab-btn {{tab == 'candidates' ? 'active' : ''}}" data-tab="candidates" bindtap="switchTab">R2/R3 候选</view>
     <view class="tab-btn {{tab == 'lookthrough' ? 'active' : ''}}" data-tab="lookthrough" bindtap="switchTab">穿透</view>
     <view class="tab-btn {{tab == 'advice' ? 'active' : ''}}" data-tab="advice" bindtap="switchTab">换仓</view>
+    <view class="tab-btn {{tab == 'chat' ? 'active' : ''}}" data-tab="chat" bindtap="switchTab">问一问</view>
     <view class="tab-btn {{tab == 'sources' ? 'active' : ''}}" data-tab="sources" bindtap="switchTab">口径</view>
   </view>
 
@@ -212,6 +213,43 @@
         </view>
       </view>
       <view class="item-foot" wx:if="{{rankingDisclaimer}}">{{rankingDisclaimer}}</view>
+    </view>
+  </view>
+
+
+  <view wx:if="{{tab == 'chat'}}">
+    <view class="panel chat-panel">
+      <view class="panel-title">问一问 · 本地投研 Agent</view>
+      <view class="hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 15–40 秒，请稍候。</view>
+
+      <view wx:if="{{chatMessages.length == 0}}" class="chat-empty">
+        <view class="chat-server {{chatServerOk ? 'ok' : 'off'}}">{{chatServerStatus}}</view>
+        <view class="chat-empty-title">可以这样问</view>
+        <view class="suggest-chip" wx:for="{{chatSuggestions}}" wx:key="*this" data-q="{{item}}" bindtap="onSuggestionTap">{{item}}</view>
+      </view>
+
+      <scroll-view scroll-y class="chat-list" scroll-into-view="{{chatScrollInto}}" scroll-with-animation="true">
+        <view class="msg-row {{item.role}}" wx:for="{{chatMessages}}" wx:key="id" id="msg-{{item.id}}">
+          <view class="msg-bubble">
+            <view class="msg-role">{{item.role == 'user' ? '我' : '投研助手'}}</view>
+            <view wx:if="{{item.tools.length > 0}}" class="tool-list">
+              <view class="tool-chip {{t.ok === false ? 'tool-fail' : ''}}" wx:for="{{item.tools}}" wx:for-item="t" wx:key="key">· {{t.label}}{{t.ok === false ? '（失败）' : ''}}</view>
+            </view>
+            <text class="msg-text" wx:if="{{item.content}}" user-select="true">{{item.content}}</text>
+            <view class="msg-pending" wx:if="{{item.pending && !item.content}}">思考中，正在查本地数据…</view>
+            <view class="msg-error" wx:if="{{item.error}}">{{item.error}}</view>
+          </view>
+        </view>
+      </scroll-view>
+
+      <view class="chat-input-row">
+        <input class="chat-input" value="{{chatInput}}" bindinput="onChatInput" placeholder="问持仓、缺口、换仓、R2/R3 排名…" confirm-type="send" bindconfirm="sendChat" maxlength="500" disabled="{{chatSending}}" />
+        <view class="chat-send {{chatSending || !chatInput ? 'disabled' : ''}}" bindtap="sendChat">{{chatSending ? '生成中…' : '发送'}}</view>
+      </view>
+      <view class="chat-foot">
+        <view class="chat-status">{{chatStatus}}</view>
+        <view class="chat-clear" bindtap="clearChat">清空对话</view>
+      </view>
     </view>
   </view>
 

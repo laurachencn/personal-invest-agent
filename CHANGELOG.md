@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.5.0] - 2027-01-02
+
+### Added
+- **P1「问一问」对话 Agent（Web + 小程序 + 本地服务）**，规格/清单/wire protocol 见 `docs/03-CHAT-AGENT.md`。
+- `src/invest_agent/chat/`：`engine.py`（框架无关：`SessionStore` 内存会话 ≤64 × 6 轮、150 s 超时、事件归一化、错误归类 `bad_request|timeout|upstream|empty|busy`、快照感知建议问题）；`msagent.py`（进程内 `AgentLoader.build` + 自定义 event sink，把 ms-agent 事件转成 `tool/delta/error`；关闭 `session_log`/`compaction`；`tools.invest.args` 追加 `--data-dir` 透传数据目录）；`server.py`（Starlette + uvicorn；`GET /`、`/api/health`、`/api/suggestions`、`POST /api/chat`（SSE 或非流式 JSON）、`DELETE /api/session/{id}`；CORS `*`；全局 `asyncio.Lock` 串行，等锁 45 s 超时 503；`/` 优先返回 `<data_dir>/index.html`）。
+- CLI：`invest-agent chat <query> [--model] [--data-dir]`（终端一次性、工具日志到 stderr、流式 stdout）；`invest-agent chat-server [--host 127.0.0.1] [--port 8787] [--model] [--data-dir]`。
+- MCP 新工具（共 9 个只读工具）：
+  - `get_holding_advice(product="")`：按代码/名称过滤 `advice.items`（前 5），返回动作、理由、同类分位、替代品与免责声明；无匹配给 `skipped` + `hint`。
+  - `get_wealth_ranking(risk_level?, tenor?, channel?, limit=3)`：四渠道安全系数排名；输入归一化（R1..R5 / 8 个期限桶 / 渠道别名，未知过滤条件忽略并记 `ignored_filters`）；输出按过滤条件裁剪（始终 `top`；给 channel → `boards`；给 tenor → `sections`；无过滤 → `by_tenor`）；条目去掉 `None`/空字段。
+- `agent.yaml` 提示词重写：9 工具清单、排名/换仓规则（「只传用户明确说的过滤条件」、列 `top`、≤220 字、每项一行、无收益写「无收益披露」不写 null）、「安全系数按个人规则评分，不是官方评级」、`max_chat_round: 8`。
+- Web「问一问」tab（`apps/web/template.html` → `apps/web/index.html`）：fetch + ReadableStream 解析 SSE、工具 chip（含失败态）、建议 chips、流式追加、清空会话（DELETE）、未连接提示；页头阶段标识 P0→P1。
+- 小程序「问一问」tab：`apps/miniprogram/config.js`（`chatApiBase` 默认 `http://127.0.0.1:8787`）；`utils/chat.js` 纯函数（`newSessionId`、增量 UTF-8 `createUtf8Decoder`、`parseSseBuffer`、`applyChatEvent` 不可变状态更新）；`pages/index/index.*`（第 6 个 tab，`wx.request enableChunked` + `onChunkReceived`，tab 横滑，输入 ≤500 字，错误/离线提示，清空会话）。
+- 测试（全量 **139 passed**）：`tests/test_chat.py`（25：引擎/会话/校验/SSE 服务/错误映射/根页面）、`tests/test_mcp.py`（15：含排名与换仓建议工具及边界）、`tests/test_miniprogram_chat.py`（3：node --test + 模板/绑定静态检查 + `node --check`）、`tests/js/chat_utils.test.mjs`（9 node:test 子用例）。
+- CI workflow `.github/workflows/ci.yml` 随 `p1/chat` 分支（pytest + `invest-agent demo` smoke；待 review 后随第二个 PR 进 main）。
+
+### Fixed
+- 7B 模型调用 `get_wealth_ranking` 时乱传未知过滤条件/要全量数据导致超时或答非所问：输入归一化 + 忽略未知条件 + 输出裁剪。
+- 模型输出中出现「近1年收益 null」：`_rank_item` 去空字段 + 提示词要求「无收益披露」。
+- ms-agent 持久化记忆把旧回答注入新会话（曾复现快照中不存在的 92.5 分）：chat 路径关闭 `session_log`/`compaction`。
+- `GET /` 因 handler 名与参数同名（`web_index` Path 被当 endpoint）返回 500：改名 `index_page` 并新增回归测试。
+
 ## [0.4.0] - 2027-01-02
 
 ### Added
