@@ -1,0 +1,24 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install -e ".[dev]" --python .venv/bin/python
+      - name: Test
+        run: .venv/bin/python -m pytest
+      - name: Demo smoke test
+        run: .venv/bin/invest-agent demo
