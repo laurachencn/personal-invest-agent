@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0] - 2027-01-02
+
+### Added
+- 浦发银行官网公开理财货架适配器（`data/spdb.py`）：`POST /api/search` 分页 5,876 条（在售 2,131 / 停售 3,745；R2 5,001 / R1 778 / R3 91），含发行机构 `TAName`、期限描述、收益率与口径、起购金额、状态；写 `local/wealth_spdb.csv` + meta。TLS 需 `OP_LEGACY_SERVER_CONNECT`。
+- 兴业银行官网公开代销在售货架适配器（`data/cib_onsale.py`）：静态 HTML 表格 1,686 条（R2 925 / R3 171 / R1 586 / R4 4；固收 1,134 / 现金管理 500 / 混合 52）；页面不含发行机构与历史收益，按「以产品说明书为准」保留，不臆造。
+- 安全系数与综合推荐（`core/ranking.py` + `config/wealth_issuers.yaml`）：档位基础分 + 发行机构层级（S/A/B/C/U）+ 产品类型 + 期限流动性；安全系数并列时按同渠道×同档位×同期限档近1年收益分位（仅兴银官网、n≥5）；输出渠道统计 / 机构层级 / 各渠道 top3 推荐板 / 跨渠道综合推荐（每渠道各取最优 1 只、基础名去重）。
+- 快照新增 `advice`（持仓 × 产品池换仓体检，holdings 新增可选 `held_days` 列）与 `ranking`（真实货架存在时生成，fixture 为 `null`）。
+- CLI：`refresh-wealth --source xingyin|spdb|cib_onsale|all`、`rank-wealth`（输出 `local/wealth_ranking.json`）、`build --advice-pool/--spdb-shelf/--cib-shelf`；live 模式自动读取三个货架 CSV。
+- Web 与微信小程序新增「换仓 · 推荐」tab：换仓体检卡片（动作 pill / 理由 / 同类分位 / 替代品 / 跳过原因）+ 安全系数综合推荐（按 R2/R3 × 期限档分组，显示机构层级、渠道、期限档、类型、安全分、近1年或参考收益率、同类分位）。
+- 新增 pytest：`test_ranking.py`、`test_shelves.py`、`test_advice_snapshot.py`；全量 98 条通过。
+
+### Notes
+- 三渠道货架产品代码无交集；跨渠道去重按去除括号/「份额」/尾字母后的基础名。
+- 浦发收益率列口径混杂（成立以来/近1月/近3月/近半年/近1年/近七日年化/业绩基准），只原样展示，不参与打分、不跨口径比较。
+- 兴业代销货架未披露发行机构 → 按 U 档（+0）保守计分。
+- `snapshot.json` 顶层字段新增 `advice`、`ranking`（schema_version 仍为 0.1，向后兼容：旧消费者忽略新字段即可）。
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

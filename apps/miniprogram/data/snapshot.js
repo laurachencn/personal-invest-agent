@@ -2,7 +2,7 @@
 module.exports = {
   "schema_version": "0.1",
   "meta": {
-    "generated_at": "2027-01-01T15:50:16+08:00",
+    "generated_at": "2027-01-02T10:27:55+08:00",
     "as_of": "2026-12-31",
     "currency": "CNY",
     "mode": "fixture",
@@ -700,6 +700,172 @@ module.exports = {
     ],
     "note": "合成穿透样例：贡献 = 持仓权重 × 基金最近披露报告期前十大重仓股权重，为估算；真实穿透请用 build --live-lookthrough。"
   },
+  "advice": {
+    "items": [
+      {
+        "as_of": "2026-12-31",
+        "held_days": 20,
+        "action": "locked",
+        "action_label": "锁定期",
+        "reasons": [
+          "最短持有期 30 天，还差 10 天可赎回"
+        ],
+        "notes": [
+          "同期限（8-30天）可比样本不足，比较已退化为同风险档位"
+        ],
+        "product": {
+          "product_code": "W_R2_001",
+          "product_name": "招银稳健30天持有R2（合成）",
+          "short_name": "",
+          "risk_level": "R2",
+          "product_type": "固收类",
+          "term": "30天持有",
+          "term_days": 30.0,
+          "tenor_group": "未知",
+          "open_form": "",
+          "purchase_status": "开放申购",
+          "due_date": "",
+          "ret_1m": 0.18,
+          "ret_3m": 0.55,
+          "ret_6m": 1.12,
+          "ret_12m": 2.35,
+          "management_fee": null,
+          "sales_fee": null,
+          "custody_fee": null,
+          "redemption_fee": null,
+          "channel": "招商银行",
+          "issuer": "招银理财（合成）",
+          "source": "合成样例（非真实数据）",
+          "source_url": null
+        },
+        "peer_stats": {
+          "peer_count": 4,
+          "percentile_metric": "ret_12m",
+          "percentile": null,
+          "peer_median": null,
+          "switch_metric": "ret_3m",
+          "switch_peer_median": 0.63,
+          "switch_peer_count": 0
+        },
+        "alternatives": [],
+        "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。",
+        "holding": {
+          "channel": "招商银行",
+          "risk_bucket": "R2",
+          "amount_cny": 50000.0
+        }
+      },
+      {
+        "as_of": "2026-12-31",
+        "held_days": 45,
+        "action": "locked",
+        "action_label": "锁定期",
+        "reasons": [
+          "最短持有期 90 天，还差 45 天可赎回"
+        ],
+        "notes": [
+          "同期限（31-90天）可比样本不足，比较已退化为同风险档位"
+        ],
+        "product": {
+          "product_code": "W_R3_001",
+          "product_name": "汇丰代销稳添利R3（合成）",
+          "short_name": "",
+          "risk_level": "R3",
+          "product_type": "固收增强",
+          "term": "90天",
+          "term_days": 90.0,
+          "tenor_group": "未知",
+          "open_form": "",
+          "purchase_status": "开放申购",
+          "due_date": "",
+          "ret_1m": 0.3,
+          "ret_3m": 0.9,
+          "ret_6m": 1.85,
+          "ret_12m": 3.6,
+          "management_fee": null,
+          "sales_fee": null,
+          "custody_fee": null,
+          "redemption_fee": null,
+          "channel": "汇丰银行",
+          "issuer": "兴银理财（合成）",
+          "source": "合成样例（非真实数据）",
+          "source_url": null
+        },
+        "peer_stats": {
+          "peer_count": 3,
+          "percentile_metric": "ret_12m",
+          "percentile": null,
+          "peer_median": null,
+          "switch_metric": "ret_3m",
+          "switch_peer_median": 1.05,
+          "switch_peer_count": 0
+        },
+        "alternatives": [],
+        "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。",
+        "holding": {
+          "channel": "招商银行",
+          "risk_bucket": "R3",
+          "amount_cny": 20000.0
+        }
+      },
+      {
+        "as_of": "2026-12-31",
+        "held_days": 200,
+        "action": "insufficient_data",
+        "action_label": "数据不足",
+        "reasons": [
+          "同风险档位+同期限样本不足（需 >= 5 只可比产品），暂不给出换仓判断"
+        ],
+        "notes": [
+          "同期限（91-180天）可比样本不足，比较已退化为同风险档位"
+        ],
+        "product": {
+          "product_code": "W_R2_002",
+          "product_name": "汇丰稳健红利R2（合成）",
+          "short_name": "",
+          "risk_level": "R2",
+          "product_type": "固收类",
+          "term": "180天",
+          "term_days": 180.0,
+          "tenor_group": "未知",
+          "open_form": "",
+          "purchase_status": "开放申购",
+          "due_date": "",
+          "ret_1m": 0.2,
+          "ret_3m": 0.62,
+          "ret_6m": 1.25,
+          "ret_12m": 2.55,
+          "management_fee": null,
+          "sales_fee": null,
+          "custody_fee": null,
+          "redemption_fee": null,
+          "channel": "汇丰银行",
+          "issuer": "汇丰代销理财（合成）",
+          "source": "合成样例（非真实数据）",
+          "source_url": null
+        },
+        "peer_stats": {
+          "peer_count": 4,
+          "percentile_metric": "ret_12m",
+          "percentile": null,
+          "peer_median": null,
+          "switch_metric": "ret_3m",
+          "switch_peer_median": 0.62,
+          "switch_peer_count": 0
+        },
+        "alternatives": [],
+        "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。",
+        "holding": {
+          "channel": "汇丰银行",
+          "risk_bucket": "R2",
+          "amount_cny": 30000.0
+        }
+      }
+    ],
+    "skipped": [],
+    "note": ""
+  },
+  "ranking": null,
   "data_sources": [
     {
       "name": "公募基金（净值/阶段收益/类型/申购状态）",

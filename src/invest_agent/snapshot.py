@@ -9,7 +9,9 @@ import pandas as pd
 
 from . import DISCLAIMER, SCHEMA_VERSION
 from .config import load_yaml
+from .core.advisor import advise_with_enrichment, default_rules
 from .core.portfolio import build_xray, load_holdings, load_targets
+from .core.ranking import build_ranking
 from .core.screener import screen_candidates
 from .data.funds import load_funds, read_funds_meta
 from .data.wealth import load_wealth
@@ -34,6 +36,64 @@ def to_jsonable(obj):
     return obj
 
 
+def _maybe_int(value) -> int | None:
+    try:
+        if value is None or (isinstance(value, float) and math.isnan(value)) or pd.isna(value):
+            return None
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
+
+
+def build_advice(holdings: pd.DataFrame, pool: pd.DataFrame | None) -> dict:
+    """对 holdings 中有 held_days 且能在产品池匹配到的持仓做规则换仓体检。"""
+    items: list[dict] = []
+    skipped: list[dict] = []
+    if pool is None or not len(pool):
+        return {"items": items, "skipped": skipped, "note": "未提供产品池（wealth CSV / 兴银官网池），无法生成换仓建议"}
+    if "held_days" not in holdings.columns:
+        return {
+            "items": items,
+            "skipped": skipped,
+            "note": "holdings.csv 未提供 held_days 列；加上「已持有天数」后重新 build 即可生成换仓建议",
+        }
+    pool_map = {str(c): i for i, c in enumerate(pool["product_code"].astype(str))}
+    rules = default_rules()
+    for _, h in holdings.iterrows():
+        code = str(h.get("product_code") or "")
+        days = _maybe_int(h.get("held_days"))
+        if days is None:
+            continue
+        if code not in pool_map:
+            skipped.append(
+                {
+                    "product_code": code,
+                    "product_name": str(h.get("product_name") or ""),
+                    "reason": "产品池中未匹配到该代码（银行理财请使用发行机构/代销渠道的产品代码）",
+                }
+            )
+            continue
+        row = dict(pool.iloc[pool_map[code]].to_dict())
+        try:
+            res = advise_with_enrichment(row, days, pool, rules, enrich_fn=None, shortlist_size=8)
+        except Exception as exc:  # noqa: BLE001
+            skipped.append({"product_code": code, "product_name": str(h.get("product_name") or ""), "reason": f"计算失败: {exc}"})
+            continue
+        res["holding"] = {
+            "channel": str(h.get("channel") or ""),
+            "risk_bucket": str(h.get("risk_bucket") or ""),
+            "amount_cny": float(h.get("amount_cny") or 0.0),
+        }
+        items.append(res)
+    note = ""
+    if not items:
+        if skipped:
+            note = "持有天数已给出，但产品未在产品池中匹配到；请核对产品代码或先 refresh-wealth"
+        elif len(pool):
+            note = "持仓中没有 held_days；在 holdings.csv 增加 held_days 列（已持有天数）后再 build"
+    return {"items": items, "skipped": skipped, "note": note}
+
+
 def build_snapshot(
     *,
     holdings_path: str | Path,
@@ -43,6 +103,9 @@ def build_snapshot(
     lookthrough: dict | None = None,
     mode: str = "fixture",
     data_dir: str | Path | None = None,
+    advice_pool_path: str | Path | None = None,
+    shelf_spdb_path: str | Path | None = None,
+    shelf_cib_path: str | Path | None = None,
 ) -> dict:
     holdings = load_holdings(holdings_path)
     wealth = load_wealth(wealth_path) if wealth_path else None
@@ -82,6 +145,33 @@ def build_snapshot(
                         "items": [],
                     }
                 )
+
+    # ---------- 换仓建议（持仓 × 产品池） ----------
+    advice_pool = None
+    if advice_pool_path and Path(advice_pool_path).exists():
+        advice_pool = load_wealth(advice_pool_path)
+    advice = build_advice(holdings, advice_pool)
+
+    # ---------- 安全系数排名与综合推荐（需要真实货架数据） ----------
+    ranking = None
+    spdb_df = None
+    cib_df = None
+    if shelf_spdb_path and Path(shelf_spdb_path).exists():
+        spdb_df = pd.read_csv(shelf_spdb_path, dtype={"product_code": str}, encoding="utf-8-sig")
+    if shelf_cib_path and Path(shelf_cib_path).exists():
+        cib_df = pd.read_csv(shelf_cib_path, dtype={"product_code": str}, encoding="utf-8-sig")
+    xingyin_df = None
+    if advice_pool_path and Path(advice_pool_path).exists():
+        try:
+            raw = pd.read_csv(advice_pool_path, dtype={"product_code": str}, encoding="utf-8-sig")
+            if {"product_code", "risk_level", "ret_12m", "purchase_status", "source"} <= set(raw.columns):
+                # 只把真正的兴银官网货架当「兴银理财官网」渠道，避免把合成样例/其他产品池误当货架
+                if raw["source"].astype(str).str.contains("兴银").any():
+                    xingyin_df = raw
+        except Exception:  # noqa: BLE001
+            xingyin_df = None
+    if spdb_df is not None or cib_df is not None:
+        ranking = build_ranking(spdb_df, cib_df, xingyin_df)
 
     dates: list[str] = []
     if wealth is not None and len(wealth):
@@ -140,6 +230,8 @@ def build_snapshot(
         "candidates": candidates,
         "gap_candidates": gap_candidates,
         "lookthrough": look,
+        "advice": advice,
+        "ranking": ranking,
         "data_sources": data_sources,
     }
     return to_jsonable(snap)

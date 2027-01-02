@@ -1,6 +1,6 @@
 """Personal local investment research agent (P0)."""
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 
 DISCLAIMER = (
     "仅供个人研究记录，不构成投资建议。数据来自公开渠道或用户导入，可能滞后；"

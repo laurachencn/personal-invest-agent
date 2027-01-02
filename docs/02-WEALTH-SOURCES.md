@@ -106,3 +106,19 @@ refresh-wealth --source xingyin
 - 中国理财网内容用于个人非商业研究时注明「来源中国理财网」；不批量复制、不再分发。
 - 兴银理财公开接口：默认 0.12s 间隔、单次全量分页（56 次）+ 有限详情；个人低频使用；商用需另行授权。
 - 仓库仅包含合成样例与合成截图；真实数据、真实持仓、截图均留在本地 `local/`（gitignore）。
+
+
+---
+
+## 7. 增补（2027-01-02）：浦发银行代销 / 兴业银行代销 货架实测
+
+| 渠道 | 公开入口 | 访问方式 | 规模（实测 2027-01-02） | 字段 | 限制 |
+|---|---|---|---|---|---|
+| **浦发银行官网货架**（自营 + 代销） | `https://per.spdb.com.cn/bank_financing/financial_product/` | 页面前端调用 `POST https://per.spdb.com.cn/api/search`，JSON body `{metadata, chlid:1075, page, size, searchword}`；`size` 实测最大 200，共 30 页；需 `ssl.OP_LEGACY_SERVER_CONNECT` | 5,876 条（在售 2,131 / 停售 3,745）；R2 5,001 / R1 778 / R3 91 / R5 6 | `ProductCode` `ProductName` `TAName`（发行机构）`RiskLevel`（含文字，如「R2较低风险」）`IncomeDates`（期限描述）`ChannelDisIncomeRate`（收益率）`IncomeRateDes`（收益口径）`ProductStatus` `CurrencyType` `IndiIPOMinAmnt` `DeadlineBrandiD` | 收益口径混杂（成立以来年化 / 近1月 / 近3月 / 近半年 / 近1年 / 近七日年化 / 年化业绩比较基准），不可跨口径比较；类型字段未单独给出 |
+| **兴业银行官网代销在售货架**（公募） | `https://mobile.cib.com.cn/wealth/new/retail/onsale/index.html`（`wealth.cib.com.cn` 同内容） | GET 静态 HTML 表格，服务端渲染，无需登录；同样需 `OP_LEGACY_SERVER_CONNECT` | 1,686 条：R2 925 / R3 171 / R1 586 / R4 4；固定收益类 1,134 / 现金管理类 500 / 混合类 52 | 序号、产品代码、产品简称、产品类型、产品风险等级、产品币种、首次最低购买金额、投资周期（`随时申赎` / `最短N天` / `期限N天` / `周期N天`）、募集方式 | **无发行机构、无收益列**；发行机构只能以产品说明书为准 |
+
+关键事实：
+- 在售发行机构（浦发货架，Top）：浦银理财 819、光大理财 242、兴银理财 203、招银理财 179、交银理财 126、信银理财 119、平安理财 106、民生 86、华夏 60 …
+- 三个渠道（兴银官网 / 浦发代销 / 兴业代销）的产品代码**完全无交集**（0 重叠），去重只能按基础名。
+- 浦发 `IncomeDates` 取值：`随时申赎`、`1个月以下`、`1-3个月`、`3-6个月`、`6-12个月`、`12个月以上`；兴业 `投资周期` 取值：`随时申赎`、`最短7/14/28/30/60/90/180/365天`、`期限N天`、`周期N天`。
+- 实现：`data/spdb.py`、`data/cib_onsale.py`、`core/ranking.py`；CLI `refresh-wealth --source spdb|cib_onsale|all` 与 `rank-wealth`。均按个人研究低频读取（浦发默认 0.15s/页）。

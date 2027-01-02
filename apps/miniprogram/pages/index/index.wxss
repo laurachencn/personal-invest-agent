@@ -82,3 +82,27 @@
 .src-row:last-child { border-bottom: none; }
 .src-name { font-size: 25rpx; font-weight: 600; }
 .src-line { font-size: 22rpx; color: #8A9099; line-height: 1.6; margin-top: 4rpx; }
+
+
+.adv-card { border: 1rpx solid #E6E9EF; border-radius: 20rpx; padding: 22rpx; margin-top: 16rpx; }
+.adv-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.adv-name { font-size: 26rpx; font-weight: 600; line-height: 1.45; flex: 1; padding-right: 12rpx; }
+.action-pill { flex: none; font-size: 21rpx; font-weight: 600; padding: 4rpx 14rpx; border-radius: 999rpx; }
+.action-pill.warn { background: #FFF6E0; color: #9A6700; }
+.action-pill.good { background: #E8F0FD; color: #1769E0; }
+.action-pill.info { background: #EEF1F6; color: #6B7280; }
+.action-pill.muted { background: #EEF1F6; color: #8A9099; }
+.adv-li { font-size: 23rpx; line-height: 1.65; color: #4B5563; margin-top: 6rpx; }
+.adv-alt { border-top: 1rpx dashed #E6E9EF; margin-top: 12rpx; padding-top: 12rpx; }
+.alt-row { border-top: 1rpx solid #EEF1F6; padding-top: 10rpx; margin-top: 10rpx; }
+.alt-row:first-of-type { border-top: none; margin-top: 4rpx; }
+.alt-name { font-size: 24rpx; font-weight: 600; line-height: 1.5; }
+.issuer-wrap { display: flex; flex-wrap: wrap; margin-bottom: 8rpx; }
+.issuer-chip { font-size: 20rpx; color: #6B7280; background: #F4F6FB; border-radius: 10rpx; padding: 6rpx 12rpx; margin: 0 10rpx 10rpx 0; }
+.rank-group { margin-top: 20rpx; border-top: 1rpx solid #EEF1F6; padding-top: 14rpx; }
+.rank-title { font-size: 26rpx; font-weight: 600; }
+.rank-row { display: flex; justify-content: space-between; align-items: flex-start; padding: 14rpx 0; border-top: 1rpx solid #F1F3F7; }
+.rank-left { flex: 1; min-width: 0; padding-right: 12rpx; }
+.rank-name { font-size: 24rpx; font-weight: 600; line-height: 1.5; }
+.rank-right { flex: none; max-width: 34%; text-align: right; }
+.rank-score { font-size: 24rpx; font-weight: 600; color: #1769E0; }

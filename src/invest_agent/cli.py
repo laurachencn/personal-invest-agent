@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import pandas as pd
 import os
 import subprocess
 import sys
@@ -11,8 +12,9 @@ from .config import data_home, repo_root
 from .data.funds import fetch_funds, load_funds
 from .data.lookthrough import fetch_lookthrough
 from .data.wealth import load_wealth
-from .data import xingyin
+from .data import cib_onsale, spdb, xingyin
 from .core.portfolio import load_holdings
+from .core.ranking import build_ranking
 from .core.advisor import advise_with_enrichment, default_rules
 from .core.resolver import is_confident, parse_intake, resolve_from_text, resolve_product
 from .ocr import OCRUnavailable, ocr_image
@@ -84,6 +86,19 @@ def cmd_build(args) -> int:
         look = json.loads(Path(args.lookthrough).read_text(encoding="utf-8"))
     elif getattr(args, "live_lookthrough", False):
         look = fetch_lookthrough(load_holdings(holdings_p), load_funds(funds_p), ddir)
+    advice_pool = getattr(args, "advice_pool", None)
+    spdb_p = getattr(args, "spdb_shelf", None)
+    cib_p = getattr(args, "cib_shelf", None)
+    if not advice_pool:
+        if args.mode == "live" and (ddir / "wealth_xingyin.csv").exists():
+            advice_pool = ddir / "wealth_xingyin.csv"
+        else:
+            advice_pool = wealth_p
+    if args.mode == "live":
+        if not spdb_p and (ddir / "wealth_spdb.csv").exists():
+            spdb_p = ddir / "wealth_spdb.csv"
+        if not cib_p and (ddir / "wealth_cib_onsale.csv").exists():
+            cib_p = ddir / "wealth_cib_onsale.csv"
     snap = build_snapshot(
         holdings_path=holdings_p,
         wealth_path=wealth_p,
@@ -92,6 +107,9 @@ def cmd_build(args) -> int:
         lookthrough=look,
         mode=args.mode,
         data_dir=ddir,
+        advice_pool_path=advice_pool,
+        shelf_spdb_path=spdb_p,
+        shelf_cib_path=cib_p,
     )
     out = Path(args.out) if args.out else ddir / "snapshot.json"
     write_snapshot(snap, out)
@@ -110,6 +128,7 @@ def cmd_demo(args) -> int:
     look_fixture = FIX / "lookthrough.sample.json"
     if look_fixture.exists():
         look = json.loads(look_fixture.read_text(encoding="utf-8"))
+    advice_pool = getattr(args, "advice_pool", None) or FIX / "wealth_products.sample.csv"
     snap = build_snapshot(
         holdings_path=FIX / "holdings.sample.csv",
         wealth_path=FIX / "wealth_products.sample.csv",
@@ -118,6 +137,9 @@ def cmd_demo(args) -> int:
         lookthrough=look,
         mode="fixture",
         data_dir=ddir,
+        advice_pool_path=advice_pool,
+        shelf_spdb_path=getattr(args, "spdb_shelf", None),
+        shelf_cib_path=getattr(args, "cib_shelf", None),
     )
     snap_path = write_snapshot(snap, ddir / "demo" / "snapshot.json")
     web_out = render_web(snap, repo_root() / "apps" / "web" / "template.html", repo_root() / "apps" / "web" / "index.html")
@@ -143,18 +165,61 @@ def cmd_xray(args) -> int:
 
 
 def cmd_refresh_wealth(args) -> int:
-    if args.source != "xingyin":
-        print(f"unsupported source: {args.source}", file=sys.stderr)
+    source = args.source
+    if source in ("xingyin", "all"):
+        df, meta = xingyin.fetch_xingyin_wealth(
+            args.data_dir,
+            risk_levels=tuple(args.risk or ("R2", "R3")),
+            enrich_per_bucket=args.enrich,
+            progress=print,
+        )
+        print(f"已保存 {meta['rows']} 只银行理财 -> {data_home(args.data_dir) / 'wealth_xingyin.csv'}")
+        print(f"按档位: {meta['by_risk']} | 已补全详情: {meta['enriched_rows']} | as_of={meta['as_of']}")
+    if source in ("spdb", "all"):
+        df, meta = spdb.fetch_spdb_shelf(args.data_dir, progress=print)
+        print(f"已保存 {meta['rows']} 条浦发代销货架 -> {data_home(args.data_dir) / 'wealth_spdb.csv'}")
+        print(f"按档位: {meta['by_risk']} | 状态: {meta['by_status']} | 发行机构数: {len(meta['by_manager'])}")
+    if source in ("cib_onsale", "all"):
+        df, meta = cib_onsale.fetch_cib_onsale(args.data_dir, progress=print)
+        print(f"已保存 {meta['rows']} 条兴业代销在售货架 -> {data_home(args.data_dir) / 'wealth_cib_onsale.csv'}")
+        print(f"按档位: {meta['by_risk']}")
+    print("说明：公开页面低频读取，仅个人研究；收益口径因渠道而异；不构成投资建议。")
+    return 0
+
+
+def cmd_rank_wealth(args) -> int:
+    ddir = data_home(args.data_dir)
+    xp = Path(args.xingyin) if args.xingyin else ddir / "wealth_xingyin.csv"
+    sp = Path(args.spdb) if args.spdb else ddir / "wealth_spdb.csv"
+    cb = Path(args.cib) if args.cib else ddir / "wealth_cib_onsale.csv"
+    if not sp.exists() and not cb.exists() and not xp.exists():
+        print("没有可用的货架数据：先运行 invest-agent refresh-wealth --source all", file=sys.stderr)
         return 2
-    df, meta = xingyin.fetch_xingyin_wealth(
-        args.data_dir,
-        risk_levels=tuple(args.risk or ("R2", "R3")),
-        enrich_per_bucket=args.enrich,
-        progress=print,
-    )
-    print(f"已保存 {meta['rows']} 只银行理财 -> {data_home(args.data_dir) / 'wealth_xingyin.csv'}")
-    print(f"按档位: {meta['by_risk']} | 已补全详情: {meta['enriched_rows']} | as_of={meta['as_of']}")
-    print("说明：公开页面低频读取，仅个人研究；收益为区间涨跌幅(%)，非年化；不构成投资建议。")
+    xdf = pd.read_csv(xp, dtype={"product_code": str}, encoding="utf-8-sig") if xp.exists() else None
+    spdf = pd.read_csv(sp, dtype={"product_code": str}, encoding="utf-8-sig") if sp.exists() else None
+    cbdf = pd.read_csv(cb, dtype={"product_code": str}, encoding="utf-8-sig") if cb.exists() else None
+    ranking = build_ranking(spdf, cbdf, xdf)
+    out = Path(args.out) if args.out else ddir / "wealth_ranking.json"
+    out.write_text(json.dumps(ranking, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"排名结果 -> {out}")
+    print(f"渠道覆盖: {json.dumps(ranking['channels'], ensure_ascii=False)}")
+    print("发行机构层级（在售数）: " + " | ".join(f"{i['manager']}[{i['tier_key']}]{i['in_sale']}" for i in ranking["issuers"][:12]))
+    top = args.top
+    for sec in ranking["sections"]:
+        print(f"\n== {sec['risk_level']} · {sec['tenor']}")
+        for it in sec["items"]:
+            line = f"  {it['product_name']} ({it['product_code']}) | {it['manager']} | {it['channel']} | 安全系数 {it['safety']}"
+            if it.get("rate_value") is not None:
+                line += f" | 参考收益 {it['rate_value']}%（{it['rate_basis']}）"
+            if it.get("ret_12m") is not None:
+                line += f" | 近1年 {it['ret_12m']:.2f}%"
+            print(line)
+            top -= 1
+            if top <= 0:
+                break
+        if top <= 0:
+            break
+    print(f"\n声明: {ranking['disclaimer']}")
     return 0
 
 
@@ -302,6 +367,9 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--template", default=str(repo_root() / "apps" / "web" / "template.html"))
     b.add_argument("--web-out", default=None)
     b.add_argument("--mp-out", default=None)
+    b.add_argument("--advice-pool", default=None, help="产品池 CSV（默认：live 用 local/wealth_xingyin.csv；fixture 用 fixtures 产品样例）")
+    b.add_argument("--spdb-shelf", default=None, help="浦发代销货架 CSV（默认 live 读 local/wealth_spdb.csv）")
+    b.add_argument("--cib-shelf", default=None, help="兴业代销在售货架 CSV（默认 live 读 local/wealth_cib_onsale.csv）")
     b.set_defaults(func=cmd_build)
 
     d = sub.add_parser("demo", help="build synthetic fixture demo and render web + miniprogram data")
@@ -319,8 +387,8 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument("--snapshot", default=str(data_home() / "snapshot.json"))
     x.set_defaults(func=cmd_xray)
 
-    rw = sub.add_parser("refresh-wealth", help="pull public bank wealth products (R2/R3) from a channel; default: Xingyin Wealth public site")
-    rw.add_argument("--source", default="xingyin", choices=["xingyin"])
+    rw = sub.add_parser("refresh-wealth", help="pull public bank wealth shelves: xingyin / spdb (浦发代销) / cib_onsale (兴业代销) / all")
+    rw.add_argument("--source", default="xingyin", choices=["xingyin", "spdb", "cib_onsale", "all"])
     rw.add_argument("--data-dir", default=None)
     rw.add_argument("--risk", nargs="+", default=None, help="risk levels, default R2 R3")
     rw.add_argument("--enrich", type=int, default=12, help="per bucket: enrich top N with 1/3/6/12m returns + fees")
@@ -338,6 +406,15 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("--no-fetch", action="store_true", help="offline: do not call Xingyin public API for extra returns")
     ad.add_argument("--json", action="store_true")
     ad.set_defaults(func=cmd_advise)
+
+    rk = sub.add_parser("rank-wealth", help="safe-score ranking + cross-channel recommendations from local shelves")
+    rk.add_argument("--data-dir", default=None)
+    rk.add_argument("--xingyin", default=None)
+    rk.add_argument("--spdb", default=None)
+    rk.add_argument("--cib", default=None)
+    rk.add_argument("--out", default=None)
+    rk.add_argument("--top", type=int, default=30, help="max lines printed")
+    rk.set_defaults(func=cmd_rank_wealth)
 
     a = sub.add_parser("ask", help="ask the local ms-agent (Ollama) using MCP tools over local/snapshot.json")
     a.add_argument("query")

@@ -19,6 +19,7 @@
     <view class="tab-btn {{tab == 'overview' ? 'active' : ''}}" data-tab="overview" bindtap="switchTab">体检</view>
     <view class="tab-btn {{tab == 'candidates' ? 'active' : ''}}" data-tab="candidates" bindtap="switchTab">R2/R3 候选</view>
     <view class="tab-btn {{tab == 'lookthrough' ? 'active' : ''}}" data-tab="lookthrough" bindtap="switchTab">穿透</view>
+    <view class="tab-btn {{tab == 'advice' ? 'active' : ''}}" data-tab="advice" bindtap="switchTab">换仓</view>
     <view class="tab-btn {{tab == 'sources' ? 'active' : ''}}" data-tab="sources" bindtap="switchTab">口径</view>
   </view>
 
@@ -160,6 +161,60 @@
     </view>
   </view>
 
+  <view wx:if="{{tab == 'advice'}}">
+    <view class="panel">
+      <view class="panel-title">我的持仓：换仓体检</view>
+      <view class="hint">{{adviceHint}}</view>
+      <view wx:if="{{adviceItems.length == 0}}" class="empty">{{adviceEmpty}}</view>
+      <view class="adv-card" wx:for="{{adviceItems}}" wx:key="code">
+        <view class="adv-head">
+          <view class="adv-name">{{item.name}}（{{item.code}}）</view>
+          <view class="action-pill {{item.actionClass}}">{{item.actionLabel}}</view>
+        </view>
+        <view class="item-meta">{{item.metaLine}}</view>
+        <view class="adv-li" wx:for="{{item.reasons}}" wx:for-item="r" wx:key="*this">· {{r}}</view>
+        <view class="item-meta" wx:if="{{item.peerLine}}">{{item.peerLine}}</view>
+        <view class="item-meta" wx:for="{{item.notes}}" wx:for-item="n" wx:key="*this">提示：{{n}}</view>
+        <view wx:if="{{item.alternatives.length > 0}}" class="adv-alt">
+          <view class="item-meta">同组优选替代（按你的规则列出，不是买入指令）：</view>
+          <view class="alt-row" wx:for="{{item.alternatives}}" wx:for-item="a" wx:key="code">
+            <view class="alt-name">{{a.name}}</view>
+            <view class="item-foot">{{a.metaLine}}</view>
+            <view class="item-foot">{{a.retText}}</view>
+            <view class="item-foot" wx:if="{{a.feeText}}">{{a.feeText}}</view>
+          </view>
+        </view>
+        <view class="item-foot">{{item.disclaimer}}</view>
+      </view>
+      <view class="empty" wx:for="{{adviceSkipped}}" wx:key="*this">{{item}}</view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">安全系数 · 综合推荐（头部银行理财）</view>
+      <view class="hint">{{rankingHint}}</view>
+      <view class="hint" wx:if="{{rankingChannelsText}}">{{rankingChannelsText}}</view>
+      <view class="issuer-wrap" wx:if="{{rankingIssuers.length > 0}}">
+        <view class="issuer-chip" wx:for="{{rankingIssuers}}" wx:key="text">{{item.text}}</view>
+      </view>
+      <view wx:if="{{rankingGroups.length == 0}}" class="empty">暂无排名数据。</view>
+      <view class="rank-group" wx:for="{{rankingGroups}}" wx:for-item="g" wx:key="title">
+        <view class="rank-title">{{g.title}}</view>
+        <view class="item-meta">{{g.note}}</view>
+        <view class="rank-row" wx:for="{{g.items}}" wx:for-item="it" wx:key="code">
+          <view class="rank-left">
+            <view class="rank-name">{{it.name}}（{{it.code}}）</view>
+            <view class="item-meta">{{it.subLine}}</view>
+          </view>
+          <view class="rank-right">
+            <view class="rank-score">{{it.scoreText}}</view>
+            <view class="item-meta">{{it.retLine}}</view>
+          </view>
+        </view>
+      </view>
+      <view class="item-foot" wx:if="{{rankingDisclaimer}}">{{rankingDisclaimer}}</view>
+    </view>
+  </view>
+
   <view wx:if="{{tab == 'sources'}}">
     <view class="panel">
       <view class="panel-title">数据来源</view>
@@ -172,7 +227,7 @@
       <view class="panel-title">口径与边界</view>
       <view class="hint">本页为本地 Demo：数据由 Python 端计算后写入快照，小程序只读展示；不连接交易或下单。</view>
       <view class="hint">阶段收益为区间历史收益，不代表未来；R 档位：持仓与银行理财以录入为准，公募基金候选为「品类 → 档位」参考映射，不是渠道官方评级。</view>
-      <view class="hint">银行理财 R2/R3 无公开 API；本工具不抓取支付宝/银行 App，不绕过中国理财网请求签名与验证码，只使用导入 CSV。</view>
+      <view class="hint">银行理财货架来自兴银理财官网、浦发银行官网、兴业银行官网公开页面/公开 JSON 的低频读取（本地缓存）；不抓取支付宝/银行 App，不绕过中国理财网签名与验证码；其余渠道用导入 CSV 或截图。</view>
       <view class="hint">仓库 Demo 使用合成样例；真实数据只放本机，不进仓库。</view>
     </view>
   </view>

@@ -35,6 +35,12 @@ function prepItem(it) {
   o.riskLine = it.risk_note ? (it.risk_note + (it.benchmark ? ' · 业绩基准 ' + it.benchmark : '')) : '';
   return o;
 }
+function actionClass(a) {
+  if (a === 'switch_candidate') return 'warn';
+  if (a === 'hold') return 'good';
+  if (a === 'locked' || a === 'maturity_plan') return 'info';
+  return 'muted';
+}
 function barList(list) {
   const arr = list || [];
   let max = 0;
@@ -71,7 +77,16 @@ Page({
     lookPeriodsText: '',
     companies: [],
     skippedText: '',
-    sources: []
+    sources: [],
+    adviceHint: '',
+    adviceEmpty: '',
+    adviceItems: [],
+    adviceSkipped: [],
+    rankingHint: '',
+    rankingChannelsText: '',
+    rankingIssuers: [],
+    rankingGroups: [],
+    rankingDisclaimer: ''
   },
 
   onLoad() {
@@ -185,6 +200,88 @@ Page({
       ? '未取到披露持仓而跳过：' + skipped.map(function (x) { return x.product_name || x.product_code; }).join('、')
       : '';
 
+    const adv = s.advice || { items: [], skipped: [], note: '' };
+    const adviceHint = '动作只有：持有 / 观察 / 换仓候选 / 锁定期 / 到期再配置 / 数据不足。同风险 + 同期限档 + 同币种比较，按你的规则自动判断，不是买卖指令。' + (adv.note ? ' ' + adv.note : '');
+    const adviceItems = (adv.items || []).map(function (it) {
+      const pr = it.product || {};
+      const ps = it.peer_stats || {};
+      const h = it.holding || {};
+      let peerLine = '';
+      if (ps.percentile !== null && ps.percentile !== undefined) {
+        peerLine = '同类同期限样本 ' + ps.peer_count + ' 只 · 近1年收益分位 ' + ps.percentile + '% · 中位数 ' + (ps.peer_median === null ? '—' : ps.peer_median + '%');
+      } else if (ps.peer_count !== undefined) {
+        peerLine = '同类同期限样本 ' + ps.peer_count + ' 只 · 分位数据不足';
+      }
+      const alternatives = (it.alternatives || []).map(function (a) {
+        const fees = [];
+        if (a.management_fee !== null && a.management_fee !== undefined) fees.push('管理' + a.management_fee + '%');
+        if (a.sales_fee !== null && a.sales_fee !== undefined) fees.push('销售' + a.sales_fee + '%');
+        if (a.redemption_fee !== null && a.redemption_fee !== undefined) fees.push('赎回' + a.redemption_fee + '%');
+        return {
+          code: a.product_code,
+          name: (a.short_name || a.product_name) + '（' + a.product_code + '）',
+          metaLine: a.risk_level + ' · ' + a.tenor_group + ' · ' + (a.purchase_status || ''),
+          retText: '1M ' + pct(a.ret_1m) + ' / 3M ' + pct(a.ret_3m) + ' / 6M ' + pct(a.ret_6m) + ' / 12M ' + pct(a.ret_12m),
+          feeText: fees.join(' · ')
+        };
+      });
+      return {
+        code: pr.product_code,
+        name: pr.product_name,
+        actionLabel: it.action_label,
+        actionClass: actionClass(it.action),
+        metaLine: '已持有 ' + it.held_days + ' 天 · ' + pr.risk_level + ' · ' + (pr.product_type || '类型未知') + ' · 期限 ' + (pr.term || '—') + (h.channel ? ' · ' + h.channel : (pr.channel ? ' · ' + pr.channel : '')) + (h.amount_cny ? ' · ' + fmtMoney(h.amount_cny) : ''),
+        reasons: it.reasons || [],
+        peerLine: peerLine,
+        notes: it.notes || [],
+        alternatives: alternatives,
+        disclaimer: it.disclaimer || ''
+      };
+    });
+    const adviceSkipped = (adv.skipped || []).map(function (x) {
+      return '未生成建议：' + (x.product_name || x.product_code) + ' — ' + x.reason;
+    });
+    const adviceEmpty = adviceItems.length ? '' : (adv.note || '暂无换仓建议：在 holdings.csv 增加 held_days 列后重新 build。');
+
+    const rk = s.ranking || null;
+    let rankingHint = '';
+    let rankingChannelsText = '';
+    let rankingIssuers = [];
+    let rankingGroups = [];
+    let rankingDisclaimer = '';
+    if (rk) {
+      rankingChannelsText = Object.keys(rk.channels || {}).map(function (k) {
+        const v = rk.channels[k];
+        return k + ' 在售 ' + v.in_sale + '（R2 ' + v.R2 + ' / R3 ' + v.R3 + '）';
+      }).join('；');
+      rankingIssuers = (rk.issuers || []).slice(0, 10).map(function (x) {
+        return { text: x.manager + ' [' + x.tier_key + '] ' + x.in_sale };
+      });
+      rankingHint = '安全系数 = 档位基础分 + 发行机构层级 + 产品类型 + 期限流动性（个人规则，非官方评级）；并列时近1年收益分位高者优先。' + ((rk.method || {}).note || '');
+      rankingDisclaimer = rk.disclaimer || '';
+      rankingGroups = (rk.sections || []).map(function (sec) {
+        return {
+          title: sec.risk_level + ' · ' + sec.tenor,
+          note: sec.note || '',
+          items: (sec.items || []).map(function (it) {
+            let retLine = '';
+            if (it.ret_12m !== null && it.ret_12m !== undefined) retLine = '近1年 ' + Number(it.ret_12m).toFixed(2) + '%';
+            else if (it.rate_value !== null && it.rate_value !== undefined) retLine = '参考 ' + it.rate_value + '%（' + (it.rate_basis || '口径未标注') + '）';
+            if (it.perf_pct !== null && it.perf_pct !== undefined) retLine += (retLine ? ' · ' : '') + '同类分位 ' + it.perf_pct + '%';
+            return {
+              code: it.product_code,
+              name: it.product_name,
+              subLine: it.manager + ' [' + it.tier_key + '] · ' + it.channel + ' · ' + it.tenor + (it.product_type ? ' · ' + it.product_type : ''),
+              scoreText: '安全 ' + Number(it.safety).toFixed(0),
+              retLine: retLine || '—'
+            };
+          })
+        };
+      });
+    } else {
+      rankingHint = '真实货架排名需 live 模式并先运行 refresh-wealth；当前快照没有货架数据。';
+    }
+
     const sources = (s.data_sources || []).map(function (x) {
       return {
         name: x.name,
@@ -218,7 +315,16 @@ Page({
       lookPeriodsText: lk.report_periods && lk.report_periods.length ? '报告期：' + lk.report_periods.join('、') : '',
       companies: companies,
       skippedText: skippedText,
-      sources: sources
+      sources: sources,
+      adviceHint: adviceHint,
+      adviceEmpty: adviceEmpty,
+      adviceItems: adviceItems,
+      adviceSkipped: adviceSkipped,
+      rankingHint: rankingHint,
+      rankingChannelsText: rankingChannelsText,
+      rankingIssuers: rankingIssuers,
+      rankingGroups: rankingGroups,
+      rankingDisclaimer: rankingDisclaimer
     });
   }
 });

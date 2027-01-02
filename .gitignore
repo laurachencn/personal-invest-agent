@@ -19,8 +19,5 @@ project.private.config.json
 # Local scratch
 .tmp/
 
-# Local scratch
-.tmp/
-
 # ms-agent runtime state
 .ms_agent/

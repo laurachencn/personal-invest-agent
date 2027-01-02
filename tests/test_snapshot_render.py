@@ -9,7 +9,7 @@ from invest_agent.snapshot import build_snapshot, load_snapshot, to_jsonable, wr
 
 def test_snapshot_contract(sample_snapshot):
     s = sample_snapshot["snap"]
-    assert set(s) == {"schema_version", "meta", "portfolio", "candidates", "gap_candidates", "lookthrough", "data_sources"}
+    assert set(s) == {"schema_version", "meta", "portfolio", "candidates", "gap_candidates", "lookthrough", "advice", "ranking", "data_sources"}
     assert s["schema_version"] == SCHEMA_VERSION
     m = s["meta"]
     assert m["mode"] == "fixture"
