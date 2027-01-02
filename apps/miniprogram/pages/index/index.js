@@ -1,4 +1,12 @@
 const snapshot = require('../../data/snapshot.js');
+const chatConfig = require('../../config.js');
+const chatUtil = require('../../utils/chat.js');
+
+const DEFAULT_SUGGESTIONS = [
+  '我的组合有哪些档位缺口？该补什么候选？',
+  'R2 理财里安全系数最高的有哪些？',
+  '我持仓里的银行理财有哪些？近 1 年收益如何？'
+];
 
 function pct(v) {
   if (v === null || v === undefined || isNaN(Number(v))) return '—';
@@ -86,15 +94,259 @@ Page({
     rankingChannelsText: '',
     rankingIssuers: [],
     rankingGroups: [],
-    rankingDisclaimer: ''
+    rankingDisclaimer: '',
+    chatMessages: [],
+    chatInput: '',
+    chatSending: false,
+    chatStatus: '',
+    chatSessionId: '',
+    chatSuggestions: [],
+    chatScrollInto: '',
+    chatServerStatus: '',
+    chatServerOk: true,
+    chatAttach: null,
+    chatOcrBusy: false
   },
 
   onLoad() {
+    this.setData({ chatSessionId: chatUtil.newSessionId() });
     this.buildView();
   },
 
   switchTab(e) {
-    this.setData({ tab: e.currentTarget.dataset.tab });
+    const tab = e.currentTarget.dataset.tab;
+    this.setData({ tab: tab });
+    if (tab === 'chat') this.loadChatSuggestions();
+  },
+
+  chatBase() {
+    return String(chatConfig.chatApiBase || '').replace(/\/+$/, '');
+  },
+
+  chatOffline(status) {
+    this.setData({
+      chatSuggestions: DEFAULT_SUGGESTIONS,
+      chatServerOk: false,
+      chatServerStatus: '未连接本地对话服务（' + this.chatBase() + '）：请先在电脑端运行 invest-agent chat-server --data-dir local/live_demo' + (status ? '；' + status : '') + '。模拟器需勾选“不校验合法域名”，真机需同一 Wi-Fi 并在 config.js 配电脑局域网 IP。'
+    });
+  },
+
+  loadChatSuggestions() {
+    const self = this;
+    if (this.data.chatSuggestions.length > 0) return;
+    wx.request({
+      url: this.chatBase() + '/api/suggestions',
+      method: 'GET',
+      timeout: 5000,
+      success: function (res) {
+        if (res.statusCode === 200 && res.data && res.data.suggestions && res.data.suggestions.length) {
+          self.setData({
+            chatSuggestions: res.data.suggestions,
+            chatServerOk: true,
+            chatServerStatus: '本地对话服务已连接 · ' + self.chatBase()
+          });
+        } else {
+          self.chatOffline('状态码 ' + res.statusCode);
+        }
+      },
+      fail: function () { self.chatOffline(''); }
+    });
+  },
+
+  onChatInput(e) {
+    this.setData({ chatInput: e.detail.value });
+  },
+
+  onSuggestionTap(e) {
+    const q = e.currentTarget.dataset.q;
+    if (q) this.sendChat(q);
+  },
+
+  clearChat() {
+    if (this.data.chatSending) return;
+    const old = this.data.chatSessionId;
+    this.setData({
+      chatMessages: [],
+      chatInput: '',
+      chatStatus: '',
+      chatScrollInto: '',
+      chatAttach: null,
+      chatSessionId: chatUtil.newSessionId()
+    });
+    if (old) {
+      wx.request({ url: this.chatBase() + '/api/session/' + old, method: 'DELETE', fail: function () {} });
+    }
+    this.setData({ chatSuggestions: [] });
+    this.loadChatSuggestions();
+  },
+
+  chooseScreenshot() {
+    const self = this;
+    if (this.data.chatSending || this.data.chatOcrBusy) return;
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: ['album', 'camera'],
+      sizeType: ['compressed'],
+      success: function (res) {
+        const f = res.tempFiles && res.tempFiles[0];
+        if (!f) return;
+        if (f.size && f.size > 4 * 1024 * 1024) {
+          wx.showToast({ title: '截图不能超过 4MB', icon: 'none' });
+          return;
+        }
+        const m = /\.(png|jpe?g|bmp|heic|tiff?)$/i.exec(f.tempFilePath || '');
+        const filename = m ? ('shot' + m[0].toLowerCase()) : 'shot.jpg';
+        self.setData({ chatOcrBusy: true, chatStatus: '正在本地识别截图（macOS Vision，不上传云端）…' });
+        wx.getFileSystemManager().readFile({
+          filePath: f.tempFilePath,
+          encoding: 'base64',
+          success: function (r) {
+            wx.request({
+              url: self.chatBase() + '/api/screenshot',
+              method: 'POST',
+              timeout: 100000,
+              header: { 'content-type': 'application/json' },
+              data: { image_base64: r.data, filename: filename },
+              success: function (resp) {
+                if (resp.statusCode === 200 && resp.data && resp.data.ok) {
+                  self.setData({
+                    chatOcrBusy: false,
+                    chatAttach: {
+                      preview: f.tempFilePath,
+                      text: resp.data.text || '',
+                      summary: chatUtil.screenshotSummary(resp.data)
+                    },
+                    chatStatus: '截图识别完成，可补充问题后发送（也可以直接发送）'
+                  });
+                } else {
+                  const msg = (resp.data && resp.data.error) ? resp.data.error : ('服务返回 ' + resp.statusCode);
+                  self.setData({ chatOcrBusy: false, chatStatus: '截图识别失败：' + msg + '；可直接用文字输入。' });
+                }
+              },
+              fail: function () {
+                self.setData({ chatOcrBusy: false, chatStatus: '截图上传失败：请确认已启动 chat-server（' + self.chatBase() + '）。' });
+              }
+            });
+          },
+          fail: function () {
+            self.setData({ chatOcrBusy: false, chatStatus: '读取图片失败，请重试或直接文字输入。' });
+          }
+        });
+      }
+    });
+  },
+
+  removeChatAttach() {
+    if (this.data.chatSending) return;
+    this.setData({ chatAttach: null });
+  },
+
+  applyChatEvent(idx, ev) {
+    const res = chatUtil.applyChatEvent(this.data.chatMessages, idx, ev);
+    const patch = { chatMessages: res.messages };
+    if (res.status !== null && res.status !== undefined) patch.chatStatus = res.status;
+    if (ev.type === 'done' || ev.type === 'error') {
+      patch.chatSending = false;
+      const msg = res.messages[idx] || {};
+      patch.chatScrollInto = 'msg-' + msg.id;
+    }
+    this.setData(patch);
+  },
+
+  sendChat(textArg) {
+    if (this.data.chatSending) return;
+    const rawText = (typeof textArg === 'string' ? textArg : (this.data.chatInput || '')).trim();
+    const att = this.data.chatAttach || null;
+    if (!rawText && !att) return;
+    if (rawText.length > 500) {
+      wx.showToast({ title: '最多 500 字', icon: 'none' });
+      return;
+    }
+    const text = rawText || '我发了一张产品截图，请识别是什么产品，并帮我看看。';
+    const self = this;
+    const sid = this.data.chatSessionId || chatUtil.newSessionId();
+    const now = Date.now();
+    const aid = 'a' + now;
+    const userMsg = { id: 'u' + now, role: 'user', content: text, tools: [], pending: false, error: '' };
+    if (att) userMsg.attach = { preview: att.preview, summary: att.summary };
+    const msgs = this.data.chatMessages.concat([
+      userMsg,
+      { id: aid, role: 'assistant', content: '', tools: [], pending: true, error: '' }
+    ]);
+    const idx = msgs.length - 1;
+    this.setData({
+      chatMessages: msgs,
+      chatInput: '',
+      chatAttach: null,
+      chatSending: true,
+      chatStatus: '正在连接本地 Agent…',
+      chatSessionId: sid,
+      chatScrollInto: 'msg-' + aid
+    });
+
+    let finished = false;
+    let buf = '';
+    const base = this.chatBase();
+    const decoder = chatUtil.createUtf8Decoder();
+
+    function applyEvent(ev) {
+      if (finished) return;
+      if (ev.type === 'done' || ev.type === 'error') finished = true;
+      self.applyChatEvent(idx, ev);
+    }
+
+    function consumeText(txt) {
+      const parsed = chatUtil.parseSseBuffer(buf, txt);
+      buf = parsed.rest;
+      parsed.events.forEach(applyEvent);
+    }
+
+    function failWith(message, code) {
+      if (finished) return;
+      applyEvent({ type: 'error', code: code || 'network', message: message });
+    }
+
+    function networkHint(err) {
+      const detail = err && err.errMsg ? err.errMsg : '';
+      return '连接失败' + (detail ? '（' + detail + '）' : '') + '：请确认电脑端已运行 invest-agent chat-server（地址 ' + base + '），模拟器勾选“不校验合法域名”，真机需同一 Wi-Fi 且 config.js 为电脑局域网 IP';
+    }
+
+    let task;
+    try {
+      task = wx.request({
+        url: base + '/api/chat',
+        method: 'POST',
+        timeout: 200000,
+        enableChunked: true,
+        header: { 'content-type': 'application/json', 'Accept': 'text/event-stream' },
+        data: chatUtil.buildChatPayload(rawText, sid, att ? att.text : ''),
+        success: function (res) {
+          if (res.statusCode !== 200) {
+            let msg = '服务返回 ' + res.statusCode;
+            if (res.data && res.data.error) msg = res.data.error;
+            failWith(msg, 'http_' + res.statusCode);
+            return;
+          }
+          if (!finished) {
+            if (typeof res.data === 'string') consumeText(res.data);
+            else if (res.data instanceof ArrayBuffer) consumeText(chatUtil.createUtf8Decoder().decode(res.data));
+            if (!finished) failWith('服务未返回完整结果，请重试', 'incomplete');
+          }
+        },
+        fail: function (err) { failWith(networkHint(err), 'network'); }
+      });
+    } catch (err) {
+      failWith('无法发起请求：' + (err && err.message ? err.message : String(err)), 'network');
+      return;
+    }
+    if (task && typeof task.onChunkReceived === 'function') {
+      task.onChunkReceived(function (res) {
+        if (!res || !res.data) return;
+        const txt = decoder.decode(res.data);
+        if (txt) consumeText(txt);
+      });
+    }
   },
 
   buildView() {

@@ -1,12 +1,18 @@
 # personal-invest-agent
 
-个人投资 Agent（本地优先 · 开源栈）。基于阿里开源的 [ms-agent](https://github.com/modelscope/ms-agent) 搭建，组合穿透体检 + R2/R3 货架筛选 + 单笔持仓换仓建议 + 四渠道（兴银 / 浦发代销 / 兴业代销 / 中银理财）安全系数与综合推荐，交付 **Web 网页** 与 **微信小程序** 两个本地 demo 形态。
+个人投资 Agent（本地优先 · 开源栈）。基于阿里开源的 [ms-agent](https://github.com/modelscope/ms-agent) 搭建，组合穿透体检 + R2/R3 货架筛选 + 单笔持仓换仓建议 + 四渠道（兴银 / 浦发代销 / 兴业代销 / 中银理财）安全系数与综合推荐 + **「问一问」本地对话 Agent（Chatbot）**，交付 **Web 网页** 与 **微信小程序** 两个本地 demo 形态。
 
 > ⚠️ 本项目仅用于个人研究与本地演示，**不构成投资建议**。所有输出均附带固定免责声明；项目不接入任何交易/下单接口；仓库内全部为合成样例数据。
 
 ---
 
-## 当前状态：P0.7 本地 demo 可运行（U1 穿透体检 + 四渠道货架安全系数排名 + 换仓建议双端 + 小程序体验版分享）
+## 当前状态：PR #2 已开，P1「问一问」对话 Agent + U-C1 截图摄入（v0.5.1，待 merge）
+
+P0（v0.1–0.4）已完成并合入 main（PR #1）：U1 穿透体检 + 四渠道货架安全系数排名 + 换仓建议双端 + 小程序体验版。P1（v0.5.0–0.5.1，分支 `p1/chat`，**PR #2**）在 Web 与小程序各新增第 6 个 tab「问一问」：本地 `chat-server`（Starlette SSE）+ ms-agent 驱动本地 Ollama，模型只通过 9 个只读 MCP 工具读快照回答。
+
+- **文字输入**（主路径）+ **产品截图摄入（U-C1）**：截图在本机 macOS Vision OCR 后回显摘要（代码 / 持有天数 / 金额），确认后随消息发送；图片不落盘、不上传。语音为 P1.1 设计稿，未实现。
+- 规格、delivery checklist、wire protocol、运行与限制见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。
+- 设计图与 UX mock：`docs/design/chat-architecture.{svg,png}`（架构 + 数据流）、`chat-user-flow.{svg,png}`（用户流程）、`chat-ux-mock.html` + `chat-ux-{mock,web,mp}.png`（Web / 小程序 mock）。
 
 已确认的边界与决策：
 
@@ -39,8 +45,10 @@ uv pip install -e . --python .venv/bin/python
 
 # 3. 打开网页 demo（仓库已含由合成样例预生成的 apps/web/index.html，可直接打开）
 open apps/web/index.html
+#    「问一问」tab 需要本地对话服务（见下方「与 Agent 对话」）：
+#    .venv/bin/invest-agent chat-server --data-dir local/live_demo   →  http://127.0.0.1:8787/
 
-# 4. 运行测试
+# 4. 运行测试（含小程序 JS 的 node:test；需 Node 18+，无 node 时自动 skip）
 .venv/bin/python -m pytest
 ```
 
@@ -48,7 +56,8 @@ open apps/web/index.html
 
 1. 微信开发者工具 → 导入项目 → 选择 `apps/miniprogram`（AppID 已配置为 `touristappid` 游客模式）。
 2. 已执行 `invest-agent demo` 后会生成 `apps/miniprogram/data/snapshot.js`，直接预览即可。
-3. 五个 tab：体检 / R2·R3 候选 / 穿透 / 换仓·推荐 / 口径与来源（顶部 tab 可左右滑动）。
+3. 六个 tab：体检 / R2·R3 候选 / 穿透 / 换仓·推荐 / **问一问** / 口径与来源（顶部 tab 可左右滑动）。
+4. 「问一问」需先启动 `invest-agent chat-server`；模拟器在 详情 → 本地设置 勾「不校验合法域名…」（服务地址见 `apps/miniprogram/config.js`，默认 `http://127.0.0.1:8787`）。真机预览：手机与 Mac 同一 Wi-Fi，把 `config.js` 的 `chatApiBase` 改为 `http://<Mac 局域网 IP>:8787`，并用 `invest-agent chat-server --host 0.0.0.0` 启动。
 
 ### 用真实公开数据（仍为本地运行）
 
@@ -127,19 +136,33 @@ open apps/web/index.html
 
 > 换仓建议同样进入快照（`advice` 区块）与 Web / 小程序第 4 个 tab「换仓 · 推荐」：`holdings.csv` 有 `held_days` 且产品代码能在产品池匹配到，就会生成卡片；未匹配的代码会列在 `advice.skipped` 并说明原因。`ranking` 为四渠道安全系数排名，fixture 模式为 `null`（合成样例不是真实货架）。
 
-### 与 Agent 对话（ms-agent + 本地 Ollama）
+### 与 Agent 对话（ms-agent + 本地 Ollama · P1「问一问」）
 
 ```bash
 # 确保 ollama serve 已运行，且已 pull 模型（默认 agent.yaml 使用 llama3.1:8b）
 ollama pull llama3.1:8b
-.venv/bin/invest-agent ask "我的组合主要缺口是什么？R3 有哪些候选？请列出每个候选的品类和近1/3/6/12个月收益。"
+
+# A. 本地对话服务（Web / 小程序「问一问」后端）：SSE 流式
+.venv/bin/invest-agent chat-server --port 8787 --data-dir local/live_demo
+#    → 浏览器打开 http://127.0.0.1:8787/（服务优先返回 data_dir/index.html；否则 apps/web/index.html）
+#    → 换模型：--model qwen2.5:7b-instruct；局域网真机：--host 0.0.0.0（页面/终端有「无鉴权」警示）
+#    → 截图：点输入框左侧「截图」按钮，选 fixtures/screenshot_switch_sample.png 试 OCR + 换仓体检
+
+# B. 终端一次性问答（同引擎，工具日志到 stderr，回答流式到 stdout）
+.venv/bin/invest-agent chat "R2 理财里安全系数最高的有哪些？列前 3 只" --data-dir local/live_demo
+
+# C. 旧的一次性 ask（ms-agent 原生 CLI 路径，保留兼容）
+.venv/bin/invest-agent ask "我的组合主要缺口是什么？R3 有哪些候选？"
 ```
 
 说明：
-- `ask` 会通过 ms-agent 拉起 MCP server（`invest-agent-mcp` 同款，stdio），读取本地 `local/snapshot.json` 与 `local/wealth_xingyin.csv`。请先 `build`/`demo` 生成快照；MCP server 默认读取仓库下 `local/`（可用环境变量 `INVEST_AGENT_HOME` 指定其他目录，CLI 模式同样生效）。
-- 可用工具：`get_portfolio_overview`、`list_holdings`、`get_gaps`、`screen_products`、`lookup_product`、`get_lookthrough`、`advise_holding(product, held_days, amount_cny?)`。
+- `chat` / `chat-server` 直接进程内驱动 ms-agent（`AgentLoader` + event sink），**不**走 `ms-agent run --query` 子进程；`session_log` / `compaction` 已关闭，多轮历史由 chat 引擎显式拼 `Message`（最多 6 轮）。
+- 后端通过 MCP server（stdio）读快照；`--data-dir <绝对路径>` 会透传给 MCP 子进程（`tools.invest.args` 追加 `--data-dir`，`mcp_server.main()` 解析后设 `INVEST_AGENT_HOME`）。不传时默认 `local/`。
+- 可用工具（9 个只读）：`get_portfolio_overview`、`list_holdings`、`get_gaps`、`screen_products`、`lookup_product`、`get_lookthrough`、`advise_holding(product, held_days, amount_cny?)`、**`get_holding_advice(product?)`**、**`get_wealth_ranking(risk_level?, tenor?, channel?, limit?)`**。
 - 实测 **llama3.1:8b** 工具调用最稳，回答里的数字均来自工具返回；`qwen2.5:7b-instruct` 在复杂长问句下会漏工具调用，仅在简化提问时可用，故默认用 llama3.1:8b。
 - 回答质量仍受 7B 模型限制：结论可能漏掉部分档位或 as_of 行；以网页/小程序与 CLI 的确定性输出为准，模型只做自然语言转述。
+- 接口契约（SSE 事件 / 错误码 / 建议问题 / 测试 / 已知限制）全部见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。截图走 `POST /api/screenshot`（base64 → 本机 OCR → `text` + `code_hint` / `held_days` / `amount_cny`）；`POST /api/chat` 可选 `attachment_text`（≤1500 字），`message` 为空时自动补默认提问，并在提示词侧注入 `[OCR 结构化字段]`。
+- 调试：`INVEST_CHAT_DEBUG=1` 打印 ms-agent 详细日志；超时/忙/错误分别见 SSE `error.code` = `timeout|busy|upstream|empty|bad_request`。
 
 底层等价于：
 
@@ -151,27 +174,25 @@ OPENAI_API_KEY=ollama .venv/bin/ms-agent run --config agent.yaml --query "..."
 
 ## GitHub 与微信小程序（当前状态）
 
-### 1) GitHub：代码已推，CI workflow 还差一步
+### 1) GitHub：PR #1 已合并；P1 已推 `p1/chat` 并开 PR #2（CI 通过）
 
-- 代码（P0.5 / P0.6 / P0.7）已全部推到 PR #1 分支 `p0/u1-mvp`，可合并。
-- `.github/workflows/ci.yml` 仍**未**推上去：`gh auth token` 缺 `workflow` scope，而本机此刻访问 `github.com` 超时（`api.github.com` 正常），`gh auth refresh` / 设备登录都走不通。
-- 需要你做的（任一）：
-  - 网络能访问 github.com 时，终端运行 `gh auth refresh -s workflow`（浏览器点一次授权），然后告诉我，我补推 workflow；
-  - 或直接给我一个带 `workflow` scope 的 PAT（环境变量或写进对话），我用 API 推送；
-  - 或暂时不管，合并 PR 后在 GitHub 网页端 Add file 新建 `.github/workflows/ci.yml`，内容直接复制仓库里该文件。
+- `main` 已包含 P0 全部代码（PR #1 合并，merge commit `ad6b28f`）。
+- `gh` 认证已修好：`~/.zshrc` 里的 `GITHUB_TOKEN` 改为 `GITHUB_TOKEN_DISABLED`（旧值保留可回滚），重新 `gh auth login --web --scopes workflow`，token 存 keyring（含 `workflow` scope）。**新开终端或 `source ~/.zshrc` 后** `gh auth status` 应显示 `workflow`。
+- 分支 **`p1/chat`** 已推送并开 **PR #2 → main**：https://github.com/laurachencn/personal-invest-agent/pull/2 （3 个提交：CI workflow、v0.5.0 问一问、v0.5.1 截图摄入 + 设计图；CI `test` 已通过）。
+- PR 合并后 CI workflow 进 main，后续 push 到 main 也会自动跑 pytest + `invest-agent demo` smoke。
 
 ### 2) 微信小程序：体验版（发给朋友玩）
 
 1. 装「微信开发者工具」→ 导入 `apps/miniprogram` 或 `local/mp_share`（真实 / 分享数据）。
 2. 生成数据：合成样例 `.venv/bin/invest-agent demo`；真实数据 `build --mode live ... --mp-out apps/miniprogram/data/snapshot.js`。
-3. 模拟器有 5 个 tab（体检 / R2·R3 候选 / 穿透 / 换仓·推荐 / 口径与来源）；真机点「预览」。
+3. 模拟器有 6 个 tab（体检 / R2·R3 候选 / 穿透 / 换仓·推荐 / **问一问** / 口径与来源）；真机点「预览」。「问一问」需先运行 `chat-server`（见上文/`docs/03-CHAT-AGENT.md`）。
 4. **发给朋友**（朋友不能扫你自己的预览码）：
-   - 用 CLI 上传开发版：`/Applications/wechatwebdevtools.app/Contents/MacOS/cli upload --project "$PWD/local/mp_share" -v 0.3.0`（`local/mp_share` = 合成持仓 + 四渠道真实排名，**不含真实持仓**）。
+   - 用 CLI 上传开发版：`/Applications/wechatwebdevtools.app/Contents/MacOS/cli upload --project "$PWD/local/mp_share" -v 0.5.1`（`local/mp_share` = 合成持仓 + 四渠道真实排名，**不含真实持仓**；当前 0.4.0 体验版无「问一问」，如需体验需把新版小程序文件同步进 `local/mp_share` 后重新上传；因为是本地服务，体验版真机还需让手机访问到你的 Mac，默认不建议对外分享此 tab）。
    - 打开 mp.weixin.qq.com → 管理 → 版本管理 → 开发版本里点「选为体验版」；
    - 成员管理 → 体验成员 → 加朋友微信号（个人主体上限 **15 个体验成员**）；
    - 发体验版二维码给朋友扫。
    - 体验成员**不是**自己加自己：要先成为体验成员；非朋友/非成员扫体验版会提示无权限。
-   - 不要把 `local/mp_preview` 上传（那份带你的真实持仓）；再说一遍：`apps/miniprogram/project.config.json` 里已写入你的 AppID。
+   - 不要把 `local/mp_preview` 上传（那份带你的真实持仓）；再说一遍：`apps/miniprogram/project.config.json` 里已写入你的 AppID（本地修改，未入库）。
    - 上架正式版不现实（投资理财属金融类目，个人主体不开放，需资质与备案）；体验版/开发版足够玩。
 
 ---
@@ -188,6 +209,7 @@ OPENAI_API_KEY=ollama .venv/bin/ms-agent run --config agent.yaml --query "..."
 9. **安全系数是个人规则、不是官方评级**：四部分加权（档位质量分 + 发行机构层级 + 产品类型 + 期限流动性）由本仓库自定义，仅用于把公开货架排成可比较的顺序；不预测是否保本或实际亏损概率。
 10. **四渠道收益口径不统一**：只有兴银官网提供近1年区间收益；浦发的收益率字段口径混杂（成立以来/近1月/近3月/近半年/近1年/近七日年化/业绩基准），只原样展示、不参与排序；兴业代销货架不含收益，发行机构 58% 由名称回填、其余按 U 档（+0）；中银理财货架无收益、类型覆盖 68%、期限覆盖 91%（均按公开页面/接口可得信息保守计分）。跨渠道「综合推荐」= 每个渠道各取安全系数最优 1 只并列展示，不是跨渠道收益对比。
 11. **期限档来自渠道给出的期限描述**：浦发 `1-3个月 / 3-6个月 / 6-12个月 / 12个月以上 / 1个月以下 / 随时申赎`，兴业 `最短N天 / 期限N天 / 周期N天 / 随时申赎`，中银从产品名解析（`N天` / `N个月` / `N年` / `日开/日计划`）；区间取上限、`N个月以上` 记 N×30+30 天（保守上限）；描述缺失或无法识别时归入「未知」档，不强行猜测。
+12. **「问一问」对话（P1，v0.5.1）**：本地 7B/8B 模型 CPU 上单轮 30–110 秒（超时 150 秒）；工具调用靠提示词对齐，7B 偶有漏工具或啰嗦；服务默认单 worker + 全局锁（同时只有一条生成，等锁 45 秒超 503）；会话历史在内存（≤64 会话 × 6 轮），重启即清空；`chat-server` **无鉴权、默认仅监听 127.0.0.1**，`--host 0.0.0.0` 仅限可信局域网；小程序真机需同局域网 + 关闭合法域名校验（明文 HTTP，正式环境需 HTTPS 域名）。**截图摄入**：仅 macOS 可 OCR（非 macOS 返回 `ocr_unavailable`，改用文字输入）；图片仅写临时文件、OCR 后即删，不落盘不上传；截图回显为只读摘要卡（可移除，不可改字）；7B 的「替代候选」段落可能把工具返回的多个列表字段拼成一行（数字正确、可读性差）。语音为 P1.1 设计稿，未实现。详见 `docs/03-CHAT-AGENT.md`。
 
 ## 目录结构
 
@@ -197,8 +219,12 @@ config/risk_buckets.yaml    基金类型 → R1~R4 参考档位映射（启发�
 config/action_rules.yaml    换仓/持有规则（期限分档、分位/差距阈值、样本下限）
 config/wealth_issuers.yaml  银行理财公司层级（S/A/B/C，安全系数加分；个人研究用，非官方评级）
 src/invest_agent/
-  cli.py                    CLI：refresh-funds / refresh-wealth / rank-wealth / advise / build / demo / render / xray / ask
-  mcp_server.py             MCP Server：7 个只读工具，供 ms-agent 调用
+  cli.py                    CLI：refresh-funds / refresh-wealth / rank-wealth / advise / build / demo / render / xray / ask / chat / chat-server
+  mcp_server.py             MCP Server：9 个只读工具，供 ms-agent 调用
+  chat/engine.py            对话引擎（会话历史、超时、事件归一化、错误归类、建议问题；框架无关）
+  chat/msagent.py           ms-agent 进程内后端（AgentLoader + event sink；关闭 session_log；透传 --data-dir）
+  chat/server.py            Starlette HTTP + SSE 服务（/api/chat /api/screenshot /api/suggestions /api/health /api/session/{id} /）
+  chat/intake.py            截图摄入：base64 校验、临时文件即删、本地 OCR、截断与字段提示
   ocr.py                    本地截图 OCR（调用 tools/ocr.swift）
   snapshot.py               数据契约 snapshot.json 的构建与校验（含 advice / ranking）
   render.py                 网页与小程序快照渲染
@@ -217,11 +243,13 @@ src/invest_agent/
   risk.py                   档位映射
 fixtures/                   全合成样例（基金 / 银行理财 / 持仓 / 规则 / 穿透 / 合成截图）
 tools/ocr.swift             macOS Vision OCR 助手（本地，中英文）
-apps/web/template.html      单文件网页模板（浅/深色，移动端自适应）
-apps/miniprogram/           微信小程序原生工程（WXML/WXSS/JS）
+apps/web/template.html      单文件网页模板（浅/深色，移动端自适应；含「问一问」tab）
+apps/miniprogram/           微信小程序原生工程（WXML/WXSS/JS；config.js 配 chatApiBase、utils/chat.js 为纯函数 SSE/UTF-8 解析）
 docs/00-PROPOSAL.md         方案与分期（v3，已锁定决策）
 docs/02-WEALTH-SOURCES.md   银行理财公开数据源实测 + 两种 Agent 协作模式
-tests/                      pytest 用例
+docs/03-CHAT-AGENT.md       P1「问一问」：use case、delivery checklist、wire protocol、运行、测试、限制
+docs/design/                设计图与 UX mock（架构+数据流 svg/png、用户流程 svg/png、chat-ux-mock.html + png）
+tests/                      pytest 用例（test_chat.py / test_mcp.py / test_miniprogram_chat.py + tests/js/*.test.mjs，node:test）
 ```
 
 ---
@@ -240,6 +268,8 @@ tests/                      pytest 用例
 ## 合规与安全
 
 - 不构成投资建议；不提供交易执行；候选清单仅为按用户自定义规则的机械筛选结果。
+- `chat-server` 只监听 `127.0.0.1`（默认）、无鉴权、不记录对话内容、无遥测；`--host 0.0.0.0` 仅限可信局域网并会在终端/页面提示。
+- 对话只走只读 MCP 工具与本地 Ollama；不向任何外部服务发送问题或持仓数据。
 - `local/` 已被 `.gitignore` 忽略：真实持仓、真实理财 CSV、拉取缓存均只留在本机。
 - 仓库只包含合成样例数据与 `touristappid`，不含任何真实账号/密钥。
 - 未逆向任何需要签名/验证码的金融机构接口。

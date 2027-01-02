@@ -1,6 +1,7 @@
-# 个人投资 Agent · Proposal v3（决策已锁定 · P0 进行中）
+# 个人投资 Agent · Proposal v3（决策已锁定 · P0 已合并，P1「问一问」demo 待 review）
 
-- **状态**：5 项 review 决策已由用户确认（2027-01-01 14:18），P0 开工；首个 PR 只含 spec + P0 骨架 + demo
+- **进度**：P0（v0.1–0.4，U1 穿透体检 + 货架/排名/换仓双端 + 体验版）已随 PR #1 合入 main；P1（v0.5.1「问一问」对话 Agent：Web + 小程序 + 本地 chat-server + 9 个只读 MCP 工具 + U-C1 截图摄入）已开 **PR #2**（`p1/chat → main`），交付清单、wire protocol 与设计图入口见 **`docs/03-CHAT-AGENT.md`** 与 `docs/design/`。本文其余部分仍为原始 v3 规划（U4/U5、DAG 工作流、评测与基线等属后续阶段）。
+- **状态**：5 项 review 决策已由用户确认（2027-01-01 14:18）
 - **日期**：2027-01-01（v3：锁定决策；v2：按三条约束重写）
 - **框架**：阿里开源 MS-Agent（`modelscope/ms-agent`，Apache-2.0，v1.7.1 / 2026-12-29）
 - **投资范围**：**中国大陆居民可买的基金**（QDII、跨境 ETF/LOF、香港互认基金等）+ **通过基金/港股通持有的全球公司**

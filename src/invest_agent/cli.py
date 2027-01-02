@@ -374,6 +374,58 @@ def cmd_ask(args) -> int:
     return subprocess.call(cmd, cwd=str(root), env=env)
 
 
+def _chat_engine(model=None, data_dir=None):
+    """Build the chat engine (ms-agent backend + snapshot provider on one data home)."""
+    from .chat.engine import ChatEngine, read_snapshot_safe
+    from .chat.msagent import MsAgentBackend
+
+    home = data_home(data_dir)
+    return ChatEngine(
+        MsAgentBackend(model=model, data_dir=home),
+        snapshot_provider=lambda: read_snapshot_safe(home / "snapshot.json"),
+    )
+
+
+def cmd_chat(args) -> int:
+    """One-shot terminal chat turn (streams deltas; tool calls on stderr)."""
+    import asyncio
+
+    from .chat.engine import sanitize_session_id, validate_message
+
+    engine = _chat_engine(args.model, args.data_dir)
+    sid = sanitize_session_id(None)
+    try:
+        msg = validate_message(args.query, max_chars=engine.max_message_chars)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    failed = False
+
+    async def run() -> None:
+        nonlocal failed
+        async for ev in engine.turn(msg, sid):
+            t = ev.get("type")
+            if t == "tool" and ev.get("phase") == "start":
+                print(f"[工具] {ev.get('label')} ({ev.get('name')})", file=sys.stderr, flush=True)
+            elif t == "delta":
+                print(ev.get("text") or "", end="", flush=True)
+            elif t == "error":
+                failed = True
+                print(f"\n[错误:{ev.get('code')}] {ev.get('message')}", file=sys.stderr)
+
+    asyncio.run(run())
+    print()
+    return 1 if failed else 0
+
+
+def cmd_chat_server(args) -> int:
+    """Local HTTP + SSE chat service for the web page and the mini program."""
+    from .chat.server import run_server
+
+    run_server(args.host, args.port, model=args.model, data_dir=args.data_dir)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="invest-agent", description="Personal local investment research agent (P0 U1). Not investment advice.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -451,6 +503,19 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("ask", help="ask the local ms-agent (Ollama) using MCP tools over local/snapshot.json")
     a.add_argument("query")
     a.set_defaults(func=cmd_ask)
+
+    ch = sub.add_parser("chat", help="one-shot terminal chat turn (streams answer; same agent as chat-server)")
+    ch.add_argument("query")
+    ch.add_argument("--model", default=None, help="override agent.yaml llm.model")
+    ch.add_argument("--data-dir", default=None, help="data home with snapshot.json (default: local/)")
+    ch.set_defaults(func=cmd_chat)
+
+    cs = sub.add_parser("chat-server", help="local chat API + SSE for the web page and the WeChat mini program")
+    cs.add_argument("--host", default="127.0.0.1", help="bind host; 0.0.0.0 allows phones on the same LAN (no auth; trusted LAN only)")
+    cs.add_argument("--port", type=int, default=8787)
+    cs.add_argument("--model", default=None, help="override agent.yaml llm.model")
+    cs.add_argument("--data-dir", default=None, help="data home with snapshot.json (default: local/)")
+    cs.set_defaults(func=cmd_chat_server)
     return p
 
 

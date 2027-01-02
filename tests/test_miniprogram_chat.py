@@ -1,0 +1,70 @@
+"""Mini-program chat tab: JS helper tests (via node) + static wiring checks."""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+
+import pytest
+
+from invest_agent.config import repo_root
+
+ROOT = repo_root()
+MP = ROOT / "apps" / "miniprogram"
+
+
+def test_miniprogram_chat_utils_node():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    r = subprocess.run(
+        [node, "--test", str(ROOT / "tests" / "js" / "chat_utils.test.mjs")],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stdout + "\n" + r.stderr
+
+
+def test_miniprogram_chat_tab_wiring():
+    wxml = (MP / "pages" / "index" / "index.wxml").read_text(encoding="utf-8")
+    js = (MP / "pages" / "index" / "index.js").read_text(encoding="utf-8")
+    wxss = (MP / "pages" / "index" / "index.wxss").read_text(encoding="utf-8")
+
+    # tab button + chat panel
+    assert 'data-tab="chat"' in wxml and "问一问" in wxml
+    assert "tab == 'chat'" in wxml
+    assert "chatMessages" in wxml and "chatInput" in wxml
+
+    # every handler bound in the chat markup exists on the Page
+    handlers = ["onChatInput", "onSuggestionTap", "sendChat", "clearChat", "chooseScreenshot", "removeChatAttach"]
+    for h in handlers:
+        assert re.search(rf'bind(?:tap|input|confirm)="{h}"', wxml), f"wxml missing handler {h}"
+        assert re.search(rf"^\s+{h}\(", js, re.M), f"index.js missing method {h}"
+
+    # streaming + non-streaming fallbacks are wired
+    assert "enableChunked" in js and "onChunkReceived" in js
+    assert "/api/chat" in js and "/api/suggestions" in js and "/api/screenshot" in js
+    utils_js = (MP / "utils" / "chat.js").read_text(encoding="utf-8")
+    assert "wx.chooseMedia" in js and "buildChatPayload" in js and "attachment_text" in utils_js
+    assert "chatAttach" in wxml
+    assert "chatUtil.parseSseBuffer" in js
+
+    # CSS for the new elements exists
+    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach"):
+        assert cls in wxss
+
+    # repo copy keeps the local default URL only (no real device IP / no secrets)
+    cfg = (MP / "config.js").read_text(encoding="utf-8")
+    assert "http://127.0.0.1:8787" in cfg
+    assert "\n  appid" not in cfg and "wx2d6a" not in cfg
+
+
+def test_miniprogram_js_syntax():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    for rel in ("pages/index/index.js", "utils/chat.js", "config.js", "data/snapshot.js"):
+        r = subprocess.run([node, "--check", str(MP / rel)], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, f"{rel}: {r.stderr}"

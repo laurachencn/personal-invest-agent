@@ -121,6 +121,262 @@ def screen_products(bucket: str = "R3", limit: int = 5) -> str:
     )
 
 
+def _match_text(value, needle) -> bool:
+    """Lenient filter: empty -> True; exact / substring either direction."""
+    v = str(value or "").strip()
+    n = str(needle or "").strip()
+    if not n:
+        return True
+    return n == v or n in v or v in n
+
+
+KNOWN_CHANNELS = ("兴银理财官网", "浦发银行代销", "兴业银行代销", "中银理财官网")
+_CHANNEL_ALIASES = (
+    ("兴银", "兴银理财官网"),
+    ("兴业", "兴业银行代销"),
+    ("浦发", "浦发银行代销"),
+    ("中银", "中银理财官网"),
+    ("中国银行", "中银理财官网"),
+)
+KNOWN_RISKS = ("R1", "R2", "R3", "R4", "R5")
+KNOWN_TENORS = ("每日开放", "7天内", "8-30天", "31-90天", "91-180天", "181-365天", "1年以上", "未知")
+
+
+def _norm_risk(raw) -> str:
+    """Only accept a real risk level; anything else means 'no filter'."""
+    v = str(raw or "").strip().upper()
+    return v if v in KNOWN_RISKS else ""
+
+
+def _norm_channel(raw) -> str:
+    """Map aliases (浦发/浦发代销...) to canonical channel; unknown tokens are ignored."""
+    v = str(raw or "").strip()
+    if not v or v.upper() in KNOWN_RISKS:
+        return ""
+    for alias, canon in _CHANNEL_ALIASES:
+        if alias in v or v in alias:
+            return canon
+    return ""
+
+
+def _norm_tenor(raw) -> str:
+    """Map tenor-ish text to one of the known tenor buckets; unknown tokens are ignored."""
+    v = str(raw or "").strip()
+    if not v:
+        return ""
+    for canon in KNOWN_TENORS:
+        if v == canon:
+            return canon
+    for canon in KNOWN_TENORS:
+        if v in canon or canon in v:
+            return canon
+    return ""
+
+
+_RANK_ITEM_FIELDS = (
+    "product_code", "product_name", "manager", "tier_key", "channel", "risk_level",
+    "tenor", "product_type", "safety", "ret_12m", "perf_pct", "rate_value",
+    "rate_basis", "purchase_status",
+)
+
+
+def _rank_item(it: dict) -> dict:
+    """Compact item; drop None/empty fields so small models do not echo ``null``."""
+    out = {}
+    for k in _RANK_ITEM_FIELDS:
+        v = it.get(k)
+        if v is None or v == "" or v == []:
+            continue
+        out[k] = v
+    return out
+
+
+def _num_or_none(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+@server.tool()
+def get_holding_advice(product: str = "") -> str:
+    """Return the rule-based holding advice already computed in the snapshot for bank-wealth holdings (action, reasons, peer stats, alternatives). Optional ``product`` filters by code or name."""
+    try:
+        s = _snap()
+    except Exception as e:
+        return _dumps({"error": str(e), "hint": "run `invest-agent build ...` or `invest-agent demo` first"})
+    adv = s.get("advice") or {}
+    items = adv.get("items") or []
+    q = str(product or "").strip().lower()
+    if q:
+        items = [
+            it for it in items
+            if q in str((it.get("product") or {}).get("product_code", "")).lower()
+            or q in str((it.get("product") or {}).get("product_name", "")).lower()
+        ]
+    rows = []
+    for it in items[:5]:
+        pr = it.get("product") or {}
+        alts = []
+        for a in (it.get("alternatives") or [])[:3]:
+            alts.append({k: a.get(k) for k in (
+                "product_code", "product_name", "short_name", "risk_level", "tenor_group",
+                "purchase_status", "ret_1m", "ret_3m", "ret_6m", "ret_12m",
+                "management_fee", "sales_fee", "redemption_fee",
+            )})
+        rows.append({
+            "product_code": pr.get("product_code"),
+            "product_name": pr.get("product_name"),
+            "channel": pr.get("channel"),
+            "held_days": it.get("held_days"),
+            "action": it.get("action"),
+            "action_label": it.get("action_label"),
+            "reasons": it.get("reasons") or [],
+            "notes": it.get("notes") or [],
+            "peer_stats": it.get("peer_stats") or {},
+            "alternatives": alts,
+            "disclaimer": it.get("disclaimer"),
+        })
+    out = {
+        "as_of": s.get("meta", {}).get("as_of"),
+        "mode": s.get("meta", {}).get("mode"),
+        "match_count": len(rows),
+        "items": rows,
+        "skipped": adv.get("skipped") or [],
+        "note": adv.get("note") or "",
+        "disclaimer": s.get("meta", {}).get("disclaimer"),
+    }
+    if not rows:
+        out["hint"] = "快照里没有匹配的换仓建议（可能未录入 held_days，或持仓里没有银行理财）；单品问题可改用 advise_holding(product, held_days)"
+    return _dumps(out)
+
+
+@server.tool()
+def get_wealth_ranking(risk_level: str = "", tenor: str = "", channel: str = "", limit: int = 3) -> str:
+    """Four-channel bank wealth safety-score ranking from the local snapshot.
+
+    Returns ``top``: the highest-safety products for the filter (safety desc, then 1y return desc) — use it to answer
+    "highest / top N" questions. Pass ``tenor`` when the user asks for a specific tenor (e.g. 每日开放 / 8-30天):
+    ``sections`` then lists cross-channel recommendations for that risk x tenor. Pass ``channel`` only when the user
+    names a channel (兴银理财官网 / 浦发银行代销 / 兴业银行代销 / 中银理财官网): ``boards`` then lists that channel's top
+    lists. Optional risk_level (R2/R3...), limit 1..5. Only pass filters the user explicitly mentioned; unknown
+    tokens are ignored. The safety score is a personal rule-based score, NOT an official rating; not investment advice.
+    """
+    try:
+        s = _snap()
+    except Exception as e:
+        return _dumps({"error": str(e), "hint": "run `invest-agent build ...` or `invest-agent demo` first"})
+    rk = s.get("ranking")
+    if not rk:
+        return _dumps({"error": "snapshot has no ranking", "hint": "run refresh-wealth and build --mode live to compute the four-channel ranking"})
+    try:
+        lim = 3 if limit is None or limit == "" else int(limit)
+        lim = max(1, min(lim, 5))
+    except Exception:  # noqa: BLE001
+        lim = 3
+
+    risk_raw = str(risk_level or "").strip()
+    ten_raw = str(tenor or "").strip()
+    ch_raw = str(channel or "").strip()
+    risk = _norm_risk(risk_raw)
+    ten = _norm_tenor(ten_raw)
+    ch = _norm_channel(ch_raw)
+    ignored = []
+    if risk_raw and not risk:
+        ignored.append(f"risk_level={risk_raw}")
+    if ten_raw and not ten:
+        ignored.append(f"tenor={ten_raw}")
+    if ch_raw and not ch:
+        ignored.append(f"channel={ch_raw}")
+
+    sec_full = []
+    for sec in (rk.get("sections") or []):
+        if risk and str(sec.get("risk_level", "")).upper() != risk:
+            continue
+        if ten and _norm_tenor(sec.get("tenor")) != ten:
+            continue
+        its = [_rank_item(x) for x in (sec.get("items") or [])]
+        if its:
+            sec_full.append((sec, its))
+
+    board_full = []
+    if ch:
+        for b in (rk.get("boards") or []):
+            if _norm_channel(b.get("channel")) != ch:
+                continue
+            if risk and str(b.get("risk_level", "")).upper() != risk:
+                continue
+            if ten and _norm_tenor(b.get("tenor")) != ten:
+                continue
+            its = [_rank_item(x) for x in (b.get("items") or [])]
+            if its:
+                board_full.append((b, its))
+
+    pool = []
+    if ch:
+        for _b, its in board_full:
+            pool.extend(its)
+    else:
+        for _sec, its in sec_full:
+            pool.extend(its)
+
+    def _top_key(x):
+        r = _num_or_none(x.get("ret_12m"))
+        return (-(_num_or_none(x.get("safety")) or 0.0), -(r if r is not None else -1e9))
+
+    seen = set()
+    top = []
+    for it in sorted(pool, key=_top_key):
+        k = (it.get("product_code"), it.get("channel"))
+        if k in seen:
+            continue
+        seen.add(k)
+        top.append(it)
+
+    out = {
+        "as_of": rk.get("as_of") or s.get("meta", {}).get("as_of"),
+        "mode": s.get("meta", {}).get("mode"),
+        "filters": {"risk_level": risk or None, "tenor": ten or None, "channel": ch or None, "limit": lim},
+        "available": {
+            "risk_levels": sorted({str(sec.get("risk_level")) for sec in (rk.get("sections") or [])}),
+            "tenors": list(KNOWN_TENORS),
+            "channels": list((rk.get("channels") or {}).keys()),
+        },
+        "top": top[: max(3, lim)],
+        "ranking_rule": (rk.get("method") or {}).get("ranking_rule") or "",
+        "disclaimer": rk.get("disclaimer") or s.get("meta", {}).get("disclaimer"),
+    }
+
+    if ch:
+        # one compact board list for the named channel (tenors are the main dimension)
+        out["boards"] = [
+            {
+                "tenor": b.get("tenor"), "risk_level": b.get("risk_level"), "total": b.get("total"),
+                "items": its[:lim],
+            }
+            for b, its in board_full
+        ][:12]
+    elif ten:
+        # cross-channel recommendation for this risk x tenor
+        out["sections"] = [
+            {"risk_level": sec.get("risk_level"), "tenor": sec.get("tenor"), "items": its[:lim]}
+            for sec, its in sec_full
+        ][:4]
+    elif not risk:
+        # "which tenor buckets exist / best per tenor" without a risk filter
+        best_by_tenor = {}
+        for sec, its in sec_full:
+            cand = sorted(its, key=_top_key)[0]
+            best_by_tenor.setdefault(str(sec.get("tenor")), []).append(cand)
+        out["by_tenor"] = {k: v[:2] for k, v in best_by_tenor.items()}
+
+    if ignored:
+        out["ignored_filters"] = ignored
+    if not out["top"]:
+        out["note"] = "没有匹配的排名条目；请放宽 risk_level / tenor / channel 过滤条件后再试。"
+    return _dumps(out)
+
+
 @server.tool()
 def lookup_product(query: str) -> str:
     """Search a product by code or name across holdings, candidates and look-through companies; returns matching returns and sources."""
@@ -173,6 +429,10 @@ def advise_holding(product: str, held_days: int, amount_cny: float | None = None
         return _dumps({"error": "held_days must be a non-negative integer"})
     home = data_home()
     src = home / "wealth_xingyin.csv"
+    if not src.exists() and str((_snap().get("meta") or {}).get("mode") or "") == "live":
+        # a live data-dir may only carry snapshot.json (e.g. local/live_demo); the
+        # real product pool still lives under the repo's default local/.
+        src = repo_root() / "local" / "wealth_xingyin.csv"
     if not src.exists():
         src = repo_root() / "fixtures" / "wealth_products.sample.csv"
     try:
@@ -207,7 +467,18 @@ def advise_holding(product: str, held_days: int, amount_cny: float | None = None
     return _dumps(res)
 
 
-def main():
+def main(argv=None):
+    # The chat server passes --data-dir explicitly (ms-agent gives MCP children a
+    # curated env, so INVEST_AGENT_HOME cannot be relied on to cross the boundary).
+    import argparse
+    import os
+    from pathlib import Path
+
+    ap = argparse.ArgumentParser(prog="invest-agent-mcp", add_help=True)
+    ap.add_argument("--data-dir", default=None, help="data home containing snapshot.json / wealth CSVs")
+    args, _unknown = ap.parse_known_args(argv)
+    if args.data_dir:
+        os.environ["INVEST_AGENT_HOME"] = str(Path(args.data_dir).expanduser().resolve())
     server.run()
 
 

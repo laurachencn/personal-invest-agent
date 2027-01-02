@@ -108,13 +108,48 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
 .rank-meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
 @media(max-width:860px){.cards{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:1fr}.cand-grid{grid-template-columns:1fr}}
 @media(max-width:560px){.wrap{padding:18px 14px 36px}h1{font-size:22px}.cards{grid-template-columns:1fr 1fr;gap:9px}.card{padding:12px}.card .v{font-size:19px}.grid2{grid-template-columns:1fr}.ret-grid{grid-template-columns:repeat(2,1fr)}.co-row .co-name{width:104px}.panel{padding:14px}}
+
+/* chat tab */
+.chat-log{max-height:430px;min-height:180px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:12px}
+.chat-empty{font-size:12px;color:var(--muted)}
+.chat-suggest{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.chat-suggest button{appearance:none;border:1px solid var(--line);background:var(--card);color:var(--accent);font-size:12px;line-height:1.5;padding:8px 10px;border-radius:10px;cursor:pointer;font-family:inherit;text-align:left}
+.chat-msg{display:flex;flex-direction:column;max-width:86%}
+.chat-msg.user{align-self:flex-end;align-items:flex-end}
+.chat-msg.assistant{align-self:flex-start}
+.chat-role{font-size:10px;color:var(--muted);margin-bottom:3px}
+.chat-body{font-size:12.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word;padding:9px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);color:var(--ink)}
+.chat-msg.user .chat-body{background:var(--accent);border-color:var(--accent);color:#fff}
+.chat-msg.error .chat-body{border-color:var(--warn);color:var(--warn);background:var(--warn-bg)}
+.chat-tools{display:none;flex-wrap:wrap;gap:5px;margin-bottom:5px}
+.chat-tool{font-size:10.5px;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:2px 8px;line-height:1.6}
+.chat-tool.fail{color:var(--warn);background:var(--warn-bg)}
+.chat-status{font-size:11px;color:var(--muted);min-height:16px;margin:2px 0 8px}
+.chat-form{display:flex;gap:8px;margin-top:10px}
+.chat-form input{flex:1;min-width:0;font-size:13px;font-family:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;outline:none}
+.chat-form input:focus{border-color:var(--accent)}
+.chat-form button[type=submit]{flex:none;appearance:none;border:0;background:var(--accent);color:#fff;font-size:13px;font-weight:600;padding:0 18px;border-radius:10px;cursor:pointer;font-family:inherit}
+.chat-form button[disabled]{opacity:.5;cursor:default}
+.chat-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px}
+.chat-clear{appearance:none;border:0;background:transparent;color:var(--accent);font-size:11px;cursor:pointer;font-family:inherit;padding:4px 0;flex:none}
+.chat-attach-btn{flex:none;appearance:none;background:var(--bg);border:1px solid var(--line);color:var(--ink);font-size:12px;font-family:inherit;padding:0 12px;border-radius:10px;cursor:pointer}
+.chat-attach-btn:hover{border-color:var(--accent);color:var(--accent)}
+.chat-attach-btn[disabled]{opacity:.5;cursor:default}
+.chat-attach-box{display:flex;gap:8px;align-items:center;margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.chat-attach-box[hidden]{display:none}
+.chat-attach-thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--line);flex:none}
+.chat-attach-meta{flex:1;min-width:0;font-size:11px;color:var(--muted);line-height:1.55}
+.chat-attach-meta b{color:var(--ink);font-weight:600}
+.chat-attach-remove{flex:none;appearance:none;border:0;background:transparent;color:var(--muted);font-size:16px;cursor:pointer;padding:2px 6px;line-height:1}
+.chat-msg-attach{display:flex;gap:8px;align-items:center;margin-bottom:5px;padding:5px 9px;border-radius:9px;background:var(--accent-soft);border:1px solid #c9d9f5;font-size:11px;color:var(--accent)}
+.chat-msg-attach img{width:34px;height:34px;object-fit:cover;border-radius:6px;flex:none}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header class="top">
     <div>
-      <div class="eyebrow">LOCAL RESEARCH DESK · P0</div>
+      <div class="eyebrow">LOCAL RESEARCH DESK · P1</div>
       <h1>个人研究台</h1>
       <div class="sub" id="metaLine"></div>
     </div>
@@ -129,6 +164,7 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
     <button data-tab="candidates">R2 / R3 候选</button>
     <button data-tab="lookthrough">穿透</button>
     <button data-tab="advice">换仓 · 推荐</button>
+    <button data-tab="chat">问一问</button>
     <button data-tab="sources">口径与来源</button>
   </nav>
 
@@ -189,6 +225,38 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
       </div>
     </section>
 
+    <section id="tab-chat" class="tab">
+      <div class="panel">
+        <h2>问一问 · 本地投研 Agent</h2>
+        <div class="hint">先调用本地只读工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 15–40 秒，请稍候。</div>
+        <div class="chat-status" id="chatStatus"></div>
+        <div class="chat-log" id="chatLog">
+          <div class="chat-empty" id="chatEmpty">
+            <div class="hint" style="margin:0">可以这样问（点一条试试）：</div>
+            <div class="chat-suggest" id="chatSuggest"></div>
+          </div>
+        </div>
+        <div class="chat-attach-box" id="chatAttachBox" hidden>
+          <img class="chat-attach-thumb" id="chatAttachThumb" alt="截图缩略图" />
+          <div class="chat-attach-meta">
+            <b id="chatAttachTitle">产品截图</b>
+            <div id="chatAttachInfo"></div>
+          </div>
+          <button type="button" class="chat-attach-remove" id="chatAttachRemove" title="移除截图">×</button>
+        </div>
+        <form class="chat-form" id="chatForm">
+          <button type="button" class="chat-attach-btn" id="chatAttachBtn" title="上传产品截图（本地 OCR，仅 macOS 可用）">截图</button>
+          <input type="file" id="chatFile" accept="image/png,image/jpeg,image/bmp,image/tiff,image/heic" hidden />
+          <input id="chatInput" maxlength="500" autocomplete="off" placeholder="问持仓、缺口、换仓、R2/R3 排名…（可附产品截图）" />
+          <button type="submit" id="chatSend">发送</button>
+        </form>
+        <div class="chat-foot">
+          <span class="hint" style="margin:0">需要本机运行 <code>invest-agent chat-server --data-dir local/live_demo</code>；也可以直接访问 <code>http://127.0.0.1:8787/</code> 打开本页。</span>
+          <button type="button" class="chat-clear" id="chatClear">清空对话</button>
+        </div>
+      </div>
+    </section>
+
     <section id="tab-sources" class="tab">
       <div class="panel">
         <h2>数据来源</h2>
@@ -205,7 +273,7 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
 </div>
 
 <script>
-const SNAPSHOT = {"schema_version": "0.1", "meta": {"generated_at": "2027-01-02T11:29:47+08:00", "as_of": "2026-12-31", "currency": "CNY", "mode": "fixture", "schema_version": "0.1", "disclaimer": "仅供个人研究记录，不构成投资建议。数据来自公开渠道或用户导入，可能滞后；R 档位映射为参考口径，实际以基金/理财公告与销售平台页面为准。", "data_note": "阶段收益单位为 %；组合加权收益 = 按当前持仓权重对已知区间收益加权（非实际账户收益）；R 档位以持仓/理财 CSV 标注为准，公募基金候选档位为品类映射的参考档位。"}, "portfolio": {"total_cny": 235000.0, "holding_count": 9, "by_channel": [{"name": "支付宝", "amount_cny": 110000.0, "weight": 46.81}, {"name": "招商银行", "amount_cny": 70000.0, "weight": 29.79}, {"name": "汇丰银行", "amount_cny": 50000.0, "weight": 21.28}, {"name": "券商账户", "amount_cny": 5000.0, "weight": 2.13}], "by_product_type": [{"name": "银行理财", "amount_cny": 100000.0, "weight": 42.55}, {"name": "债券型", "amount_cny": 60000.0, "weight": 25.53}, {"name": "QDII", "amount_cny": 25000.0, "weight": 10.64}, {"name": "指数型", "amount_cny": 20000.0, "weight": 8.51}, {"name": "混合型", "amount_cny": 20000.0, "weight": 8.51}, {"name": "货币型", "amount_cny": 10000.0, "weight": 4.26}], "by_risk_bucket": [{"name": "R2", "amount_cny": 140000.0, "weight": 59.57}, {"name": "R4", "amount_cny": 45000.0, "weight": 19.15}, {"name": "R3", "amount_cny": 40000.0, "weight": 17.02}, {"name": "R1", "amount_cny": 10000.0, "weight": 4.26}], "by_market": [{"name": "中国", "amount_cny": 205000.0, "weight": 87.23}, {"name": "全球", "amount_cny": 25000.0, "weight": 10.64}, {"name": "中国香港", "amount_cny": 5000.0, "weight": 2.13}], "weighted_returns": {"ret_1m": {"value": 0.5, "coverage_pct": 100.0}, "ret_3m": {"value": 1.47, "coverage_pct": 100.0}, "ret_6m": {"value": 2.79, "coverage_pct": 100.0}, "ret_12m": {"value": 5.36, "coverage_pct": 100.0}}, "targets": [{"risk_bucket": "R1", "target": 5.0, "current": 4.26, "gap": 0.74, "status": "达标"}, {"risk_bucket": "R2", "target": 65.0, "current": 59.57, "gap": 5.43, "status": "低配"}, {"risk_bucket": "R3", "target": 25.0, "current": 17.02, "gap": 7.98, "status": "低配"}, {"risk_bucket": "R4", "target": 5.0, "current": 19.15, "gap": -14.15, "status": "超配"}], "holdings": [{"channel": "支付宝", "product_code": "F_BOND_001", "product_name": "稳健纯债债券A（合成）", "matched_name": "稳健纯债债券A（合成）", "product_type": "债券型", "risk_bucket": "R2", "amount_cny": 60000.0, "weight": 25.53, "market": "中国", "ret_1m": 0.32, "ret_3m": 0.95, "ret_6m": 1.88, "ret_12m": 3.62, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "招商银行", "product_code": "W_R2_001", "product_name": "招银稳健30天持有R2（合成）", "matched_name": "招银稳健30天持有R2（合成）", "product_type": "银行理财", "risk_bucket": "R2", "amount_cny": 50000.0, "weight": 21.28, "market": "中国", "ret_1m": 0.18, "ret_3m": 0.55, "ret_6m": 1.12, "ret_12m": 2.35, "purchase_status": "以平台为准", "data_status": "已匹配银行理财", "data_source": "合成样例（非真实数据）"}, {"channel": "汇丰银行", "product_code": "W_R2_002", "product_name": "汇丰稳健红利R2（合成）", "matched_name": "汇丰稳健红利R2（合成）", "product_type": "银行理财", "risk_bucket": "R2", "amount_cny": 30000.0, "weight": 12.77, "market": "中国", "ret_1m": 0.2, "ret_3m": 0.62, "ret_6m": 1.25, "ret_12m": 2.55, "purchase_status": "以平台为准", "data_status": "已匹配银行理财", "data_source": "合成样例（非真实数据）"}, {"channel": "支付宝", "product_code": "F_QDII_001", "product_name": "全球科技指数QDII（合成）", "matched_name": "全球科技指数QDII（合成）", "product_type": "QDII", "risk_bucket": "R4", "amount_cny": 25000.0, "weight": 10.64, "market": "全球", "ret_1m": 1.8, "ret_3m": 5.4, "ret_6m": 9.8, "ret_12m": 18.5, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "招商银行", "product_code": "W_R3_001", "product_name": "汇丰代销稳添利R3（合成）", "matched_name": "汇丰代销稳添利R3（合成）", "product_type": "银行理财", "risk_bucket": "R3", "amount_cny": 20000.0, "weight": 8.51, "market": "中国", "ret_1m": 0.3, "ret_3m": 0.9, "ret_6m": 1.85, "ret_12m": 3.6, "purchase_status": "以平台为准", "data_status": "已匹配银行理财", "data_source": "合成样例（非真实数据）"}, {"channel": "汇丰银行", "product_code": "F_MIX_001", "product_name": "稳健增利偏债混合A（合成）", "matched_name": "稳健增利偏债混合A（合成）", "product_type": "混合型", "risk_bucket": "R3", "amount_cny": 20000.0, "weight": 8.51, "market": "中国", "ret_1m": 0.55, "ret_3m": 1.5, "ret_6m": 2.8, "ret_12m": 5.2, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "支付宝", "product_code": "F_EQ_001", "product_name": "沪深300指数A（合成）", "matched_name": "沪深300指数A（合成）", "product_type": "指数型", "risk_bucket": "R4", "amount_cny": 15000.0, "weight": 6.38, "market": "中国", "ret_1m": 0.9, "ret_3m": 2.6, "ret_6m": 4.8, "ret_12m": 8.9, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "支付宝", "product_code": "F_CASH_001", "product_name": "现金管理货币A（合成）", "matched_name": "现金管理货币A（合成）", "product_type": "货币型", "risk_bucket": "R1", "amount_cny": 10000.0, "weight": 4.26, "market": "中国", "ret_1m": 0.15, "ret_3m": 0.45, "ret_6m": 0.92, "ret_12m": 1.85, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "券商账户", "product_code": "F_ETF_001", "product_name": "恒生科技ETF（合成）", "matched_name": "恒生科技ETF（合成）", "product_type": "指数型", "risk_bucket": "R4", "amount_cny": 5000.0, "weight": 2.13, "market": "中国香港", "ret_1m": 1.2, "ret_3m": 3.4, "ret_6m": 6.0, "ret_12m": 11.5, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}], "notes": [], "notes_note": "阶段收益为公开数据的区间收益（%）；组合加权收益按当前持仓权重对已知收益加权，非实际账户收益。"}, "candidates": {"rules": {"buckets": ["R2", "R3"], "per_bucket": 4, "rank_by": "ret_12m", "require_all_returns": true, "exclude_purchase_status": ["暂停申购", "封闭", "限大额"]}, "by_bucket": {"R2": {"risk_bucket": "R2", "eligible_count": 9, "rank_by": "ret_12m", "items": [{"kind": "公募基金", "product_code": "F_BOND_005", "product_name": "增强收益一级债A（合成）", "product_type": "债券型-混合一级", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.4, "ret_3m": 1.15, "ret_6m": 2.3, "ret_12m": 4.3, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_001", "product_name": "稳健纯债债券A（合成）", "product_type": "债券型-长债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.32, "ret_3m": 0.95, "ret_6m": 1.88, "ret_12m": 3.62, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_002", "product_name": "安盈中短债C（合成）", "product_type": "债券型-中短债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.28, "ret_3m": 0.82, "ret_6m": 1.6, "ret_12m": 3.05, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_003", "product_name": "纯利利率债A（合成）", "product_type": "债券型-利率债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.25, "ret_3m": 0.76, "ret_6m": 1.52, "ret_12m": 2.9, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}, "R3": {"risk_bucket": "R3", "eligible_count": 6, "rank_by": "ret_12m", "items": [{"kind": "公募基金", "product_code": "F_FOF_001", "product_name": "稳健均衡FOF（合成）", "product_type": "FOF-均衡型", "category": "FOF", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.6, "ret_3m": 1.7, "ret_6m": 3.1, "ret_12m": 5.6, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_MIX_001", "product_name": "稳健增利偏债混合A（合成）", "product_type": "混合型-偏债", "category": "混合型", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.55, "ret_3m": 1.5, "ret_6m": 2.8, "ret_12m": 5.2, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "银行理财", "product_code": "W_R3_003", "product_name": "招银均衡多资产R3（合成）", "product_type": "混合类", "category": "混合类", "risk_bucket": "R3", "risk_note": "银行理财披露 R 级（以购买平台为准）", "where": "招商银行", "purchase_status": "开放申购", "daily_limit": null, "benchmark": "3.00%-4.00%", "ret_1m": 0.45, "ret_3m": 1.25, "ret_6m": 2.6, "ret_12m": 4.9, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_MIX_002", "product_name": "安享二级债基A（合成）", "product_type": "债券型-混合二级", "category": "债券型", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.48, "ret_3m": 1.3, "ret_6m": 2.45, "ret_12m": 4.7, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}}, "disclaimer": "仅供个人研究记录，不构成投资建议。数据来自公开渠道或用户导入，可能滞后；R 档位映射为参考口径，实际以基金/理财公告与销售平台页面为准。", "note": "候选仅按规则（档位/品类/阶段收益/申购状态）排序筛选，未考虑你的风险承受能力、税务与个人情况，不构成投资建议。"}, "gap_candidates": [{"risk_bucket": "R2", "gap": 5.43, "note": "按规则筛选的候选，仅供个人研究记录，不构成投资建议", "items": [{"kind": "公募基金", "product_code": "F_BOND_005", "product_name": "增强收益一级债A（合成）", "product_type": "债券型-混合一级", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.4, "ret_3m": 1.15, "ret_6m": 2.3, "ret_12m": 4.3, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_001", "product_name": "稳健纯债债券A（合成）", "product_type": "债券型-长债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.32, "ret_3m": 0.95, "ret_6m": 1.88, "ret_12m": 3.62, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_002", "product_name": "安盈中短债C（合成）", "product_type": "债券型-中短债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.28, "ret_3m": 0.82, "ret_6m": 1.6, "ret_12m": 3.05, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}, {"risk_bucket": "R3", "gap": 7.98, "note": "按规则筛选的候选，仅供个人研究记录，不构成投资建议", "items": [{"kind": "公募基金", "product_code": "F_FOF_001", "product_name": "稳健均衡FOF（合成）", "product_type": "FOF-均衡型", "category": "FOF", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.6, "ret_3m": 1.7, "ret_6m": 3.1, "ret_12m": 5.6, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_MIX_001", "product_name": "稳健增利偏债混合A（合成）", "product_type": "混合型-偏债", "category": "混合型", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.55, "ret_3m": 1.5, "ret_6m": 2.8, "ret_12m": 5.2, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "银行理财", "product_code": "W_R3_003", "product_name": "招银均衡多资产R3（合成）", "product_type": "混合类", "category": "混合类", "risk_bucket": "R3", "risk_note": "银行理财披露 R 级（以购买平台为准）", "where": "招商银行", "purchase_status": "开放申购", "daily_limit": null, "benchmark": "3.00%-4.00%", "ret_1m": 0.45, "ret_3m": 1.25, "ret_6m": 2.6, "ret_12m": 4.9, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}], "lookthrough": {"top_companies": [{"stock_code": "NVDA", "stock_name": "英伟达（合成）", "contribution_pct": 2.68, "via_funds": ["F_QDII_001", "F_ETF_001"]}, {"stock_code": "AAPL", "stock_name": "苹果（合成）", "contribution_pct": 2.12, "via_funds": ["F_QDII_001"]}, {"stock_code": "00700", "stock_name": "腾讯控股（合成）", "contribution_pct": 1.86, "via_funds": ["F_ETF_001"]}, {"stock_code": "MSFT", "stock_name": "微软（合成）", "contribution_pct": 1.54, "via_funds": ["F_QDII_001"]}, {"stock_code": "TSM", "stock_name": "台积电（合成）", "contribution_pct": 1.21, "via_funds": ["F_QDII_001", "F_ETF_001"]}, {"stock_code": "09988", "stock_name": "阿里巴巴（合成）", "contribution_pct": 1.08, "via_funds": ["F_ETF_001"]}, {"stock_code": "600519", "stock_name": "贵州茅台（合成）", "contribution_pct": 0.92, "via_funds": ["F_EQ_001"]}, {"stock_code": "300750", "stock_name": "宁德时代（合成）", "contribution_pct": 0.78, "via_funds": ["F_EQ_001"]}], "skipped": [], "report_periods": ["2026Q3（合成样例）"], "note": "合成穿透样例：贡献 = 持仓权重 × 基金最近披露报告期前十大重仓股权重，为估算；真实穿透请用 build --live-lookthrough。"}, "advice": {"items": [{"as_of": "2026-12-31", "held_days": 20, "action": "locked", "action_label": "锁定期", "reasons": ["最短持有期 30 天，还差 10 天可赎回"], "notes": ["同期限（8-30天）可比样本不足，比较已退化为同风险档位"], "product": {"product_code": "W_R2_001", "product_name": "招银稳健30天持有R2（合成）", "short_name": "", "risk_level": "R2", "product_type": "固收类", "term": "30天持有", "term_days": 30.0, "tenor_group": "未知", "open_form": "", "purchase_status": "开放申购", "due_date": "", "ret_1m": 0.18, "ret_3m": 0.55, "ret_6m": 1.12, "ret_12m": 2.35, "management_fee": null, "sales_fee": null, "custody_fee": null, "redemption_fee": null, "channel": "招商银行", "issuer": "招银理财（合成）", "source": "合成样例（非真实数据）", "source_url": null}, "peer_stats": {"peer_count": 4, "percentile_metric": "ret_12m", "percentile": null, "peer_median": null, "switch_metric": "ret_3m", "switch_peer_median": 0.63, "switch_peer_count": 0}, "alternatives": [], "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。", "holding": {"channel": "招商银行", "risk_bucket": "R2", "amount_cny": 50000.0}}, {"as_of": "2026-12-31", "held_days": 45, "action": "locked", "action_label": "锁定期", "reasons": ["最短持有期 90 天，还差 45 天可赎回"], "notes": ["同期限（31-90天）可比样本不足，比较已退化为同风险档位"], "product": {"product_code": "W_R3_001", "product_name": "汇丰代销稳添利R3（合成）", "short_name": "", "risk_level": "R3", "product_type": "固收增强", "term": "90天", "term_days": 90.0, "tenor_group": "未知", "open_form": "", "purchase_status": "开放申购", "due_date": "", "ret_1m": 0.3, "ret_3m": 0.9, "ret_6m": 1.85, "ret_12m": 3.6, "management_fee": null, "sales_fee": null, "custody_fee": null, "redemption_fee": null, "channel": "汇丰银行", "issuer": "兴银理财（合成）", "source": "合成样例（非真实数据）", "source_url": null}, "peer_stats": {"peer_count": 3, "percentile_metric": "ret_12m", "percentile": null, "peer_median": null, "switch_metric": "ret_3m", "switch_peer_median": 1.05, "switch_peer_count": 0}, "alternatives": [], "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。", "holding": {"channel": "招商银行", "risk_bucket": "R3", "amount_cny": 20000.0}}, {"as_of": "2026-12-31", "held_days": 200, "action": "insufficient_data", "action_label": "数据不足", "reasons": ["同风险档位+同期限样本不足（需 >= 5 只可比产品），暂不给出换仓判断"], "notes": ["同期限（91-180天）可比样本不足，比较已退化为同风险档位"], "product": {"product_code": "W_R2_002", "product_name": "汇丰稳健红利R2（合成）", "short_name": "", "risk_level": "R2", "product_type": "固收类", "term": "180天", "term_days": 180.0, "tenor_group": "未知", "open_form": "", "purchase_status": "开放申购", "due_date": "", "ret_1m": 0.2, "ret_3m": 0.62, "ret_6m": 1.25, "ret_12m": 2.55, "management_fee": null, "sales_fee": null, "custody_fee": null, "redemption_fee": null, "channel": "汇丰银行", "issuer": "汇丰代销理财（合成）", "source": "合成样例（非真实数据）", "source_url": null}, "peer_stats": {"peer_count": 4, "percentile_metric": "ret_12m", "percentile": null, "peer_median": null, "switch_metric": "ret_3m", "switch_peer_median": 0.62, "switch_peer_count": 0}, "alternatives": [], "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。", "holding": {"channel": "汇丰银行", "risk_bucket": "R2", "amount_cny": 30000.0}}], "skipped": [], "note": ""}, "ranking": null, "data_sources": [{"name": "公募基金（净值/阶段收益/类型/申购状态）", "source": "AkShare / 东方财富公开排行（fund_open_fund_rank_em + fund_name_em + fund_purchase_em）", "as_of": "2026-12-31", "note": "只读公开排行；不含用户持仓明细"}, {"name": "银行理财 R2/R3 产品表", "source": "用户导入 CSV（支付宝/银行 App 抄录或导出）", "as_of": "2026-12-31", "note": "无公开 API；未抓取任何 App 数据"}, {"name": "我的持仓", "source": "用户提供脱敏 CSV", "as_of": "2026-12-31", "note": "本地读取，不上传"}]};
+const SNAPSHOT = {"schema_version": "0.1", "meta": {"generated_at": "2027-01-02T14:39:33+08:00", "as_of": "2026-12-31", "currency": "CNY", "mode": "fixture", "schema_version": "0.1", "disclaimer": "仅供个人研究记录，不构成投资建议。数据来自公开渠道或用户导入，可能滞后；R 档位映射为参考口径，实际以基金/理财公告与销售平台页面为准。", "data_note": "阶段收益单位为 %；组合加权收益 = 按当前持仓权重对已知区间收益加权（非实际账户收益）；R 档位以持仓/理财 CSV 标注为准，公募基金候选档位为品类映射的参考档位。"}, "portfolio": {"total_cny": 235000.0, "holding_count": 9, "by_channel": [{"name": "支付宝", "amount_cny": 110000.0, "weight": 46.81}, {"name": "招商银行", "amount_cny": 70000.0, "weight": 29.79}, {"name": "汇丰银行", "amount_cny": 50000.0, "weight": 21.28}, {"name": "券商账户", "amount_cny": 5000.0, "weight": 2.13}], "by_product_type": [{"name": "银行理财", "amount_cny": 100000.0, "weight": 42.55}, {"name": "债券型", "amount_cny": 60000.0, "weight": 25.53}, {"name": "QDII", "amount_cny": 25000.0, "weight": 10.64}, {"name": "指数型", "amount_cny": 20000.0, "weight": 8.51}, {"name": "混合型", "amount_cny": 20000.0, "weight": 8.51}, {"name": "货币型", "amount_cny": 10000.0, "weight": 4.26}], "by_risk_bucket": [{"name": "R2", "amount_cny": 140000.0, "weight": 59.57}, {"name": "R4", "amount_cny": 45000.0, "weight": 19.15}, {"name": "R3", "amount_cny": 40000.0, "weight": 17.02}, {"name": "R1", "amount_cny": 10000.0, "weight": 4.26}], "by_market": [{"name": "中国", "amount_cny": 205000.0, "weight": 87.23}, {"name": "全球", "amount_cny": 25000.0, "weight": 10.64}, {"name": "中国香港", "amount_cny": 5000.0, "weight": 2.13}], "weighted_returns": {"ret_1m": {"value": 0.5, "coverage_pct": 100.0}, "ret_3m": {"value": 1.47, "coverage_pct": 100.0}, "ret_6m": {"value": 2.79, "coverage_pct": 100.0}, "ret_12m": {"value": 5.36, "coverage_pct": 100.0}}, "targets": [{"risk_bucket": "R1", "target": 5.0, "current": 4.26, "gap": 0.74, "status": "达标"}, {"risk_bucket": "R2", "target": 65.0, "current": 59.57, "gap": 5.43, "status": "低配"}, {"risk_bucket": "R3", "target": 25.0, "current": 17.02, "gap": 7.98, "status": "低配"}, {"risk_bucket": "R4", "target": 5.0, "current": 19.15, "gap": -14.15, "status": "超配"}], "holdings": [{"channel": "支付宝", "product_code": "F_BOND_001", "product_name": "稳健纯债债券A（合成）", "matched_name": "稳健纯债债券A（合成）", "product_type": "债券型", "risk_bucket": "R2", "amount_cny": 60000.0, "weight": 25.53, "market": "中国", "ret_1m": 0.32, "ret_3m": 0.95, "ret_6m": 1.88, "ret_12m": 3.62, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "招商银行", "product_code": "W_R2_001", "product_name": "招银稳健30天持有R2（合成）", "matched_name": "招银稳健30天持有R2（合成）", "product_type": "银行理财", "risk_bucket": "R2", "amount_cny": 50000.0, "weight": 21.28, "market": "中国", "ret_1m": 0.18, "ret_3m": 0.55, "ret_6m": 1.12, "ret_12m": 2.35, "purchase_status": "以平台为准", "data_status": "已匹配银行理财", "data_source": "合成样例（非真实数据）"}, {"channel": "汇丰银行", "product_code": "W_R2_002", "product_name": "汇丰稳健红利R2（合成）", "matched_name": "汇丰稳健红利R2（合成）", "product_type": "银行理财", "risk_bucket": "R2", "amount_cny": 30000.0, "weight": 12.77, "market": "中国", "ret_1m": 0.2, "ret_3m": 0.62, "ret_6m": 1.25, "ret_12m": 2.55, "purchase_status": "以平台为准", "data_status": "已匹配银行理财", "data_source": "合成样例（非真实数据）"}, {"channel": "支付宝", "product_code": "F_QDII_001", "product_name": "全球科技指数QDII（合成）", "matched_name": "全球科技指数QDII（合成）", "product_type": "QDII", "risk_bucket": "R4", "amount_cny": 25000.0, "weight": 10.64, "market": "全球", "ret_1m": 1.8, "ret_3m": 5.4, "ret_6m": 9.8, "ret_12m": 18.5, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "招商银行", "product_code": "W_R3_001", "product_name": "汇丰代销稳添利R3（合成）", "matched_name": "汇丰代销稳添利R3（合成）", "product_type": "银行理财", "risk_bucket": "R3", "amount_cny": 20000.0, "weight": 8.51, "market": "中国", "ret_1m": 0.3, "ret_3m": 0.9, "ret_6m": 1.85, "ret_12m": 3.6, "purchase_status": "以平台为准", "data_status": "已匹配银行理财", "data_source": "合成样例（非真实数据）"}, {"channel": "汇丰银行", "product_code": "F_MIX_001", "product_name": "稳健增利偏债混合A（合成）", "matched_name": "稳健增利偏债混合A（合成）", "product_type": "混合型", "risk_bucket": "R3", "amount_cny": 20000.0, "weight": 8.51, "market": "中国", "ret_1m": 0.55, "ret_3m": 1.5, "ret_6m": 2.8, "ret_12m": 5.2, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "支付宝", "product_code": "F_EQ_001", "product_name": "沪深300指数A（合成）", "matched_name": "沪深300指数A（合成）", "product_type": "指数型", "risk_bucket": "R4", "amount_cny": 15000.0, "weight": 6.38, "market": "中国", "ret_1m": 0.9, "ret_3m": 2.6, "ret_6m": 4.8, "ret_12m": 8.9, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "支付宝", "product_code": "F_CASH_001", "product_name": "现金管理货币A（合成）", "matched_name": "现金管理货币A（合成）", "product_type": "货币型", "risk_bucket": "R1", "amount_cny": 10000.0, "weight": 4.26, "market": "中国", "ret_1m": 0.15, "ret_3m": 0.45, "ret_6m": 0.92, "ret_12m": 1.85, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}, {"channel": "券商账户", "product_code": "F_ETF_001", "product_name": "恒生科技ETF（合成）", "matched_name": "恒生科技ETF（合成）", "product_type": "指数型", "risk_bucket": "R4", "amount_cny": 5000.0, "weight": 2.13, "market": "中国香港", "ret_1m": 1.2, "ret_3m": 3.4, "ret_6m": 6.0, "ret_12m": 11.5, "purchase_status": "开放申购", "data_status": "已匹配公募基金", "data_source": "合成样例（非真实数据）"}], "notes": [], "notes_note": "阶段收益为公开数据的区间收益（%）；组合加权收益按当前持仓权重对已知收益加权，非实际账户收益。"}, "candidates": {"rules": {"buckets": ["R2", "R3"], "per_bucket": 4, "rank_by": "ret_12m", "require_all_returns": true, "exclude_purchase_status": ["暂停申购", "封闭", "限大额"]}, "by_bucket": {"R2": {"risk_bucket": "R2", "eligible_count": 9, "rank_by": "ret_12m", "items": [{"kind": "公募基金", "product_code": "F_BOND_005", "product_name": "增强收益一级债A（合成）", "product_type": "债券型-混合一级", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.4, "ret_3m": 1.15, "ret_6m": 2.3, "ret_12m": 4.3, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_001", "product_name": "稳健纯债债券A（合成）", "product_type": "债券型-长债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.32, "ret_3m": 0.95, "ret_6m": 1.88, "ret_12m": 3.62, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_002", "product_name": "安盈中短债C（合成）", "product_type": "债券型-中短债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.28, "ret_3m": 0.82, "ret_6m": 1.6, "ret_12m": 3.05, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_003", "product_name": "纯利利率债A（合成）", "product_type": "债券型-利率债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.25, "ret_3m": 0.76, "ret_6m": 1.52, "ret_12m": 2.9, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}, "R3": {"risk_bucket": "R3", "eligible_count": 6, "rank_by": "ret_12m", "items": [{"kind": "公募基金", "product_code": "F_FOF_001", "product_name": "稳健均衡FOF（合成）", "product_type": "FOF-均衡型", "category": "FOF", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.6, "ret_3m": 1.7, "ret_6m": 3.1, "ret_12m": 5.6, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_MIX_001", "product_name": "稳健增利偏债混合A（合成）", "product_type": "混合型-偏债", "category": "混合型", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.55, "ret_3m": 1.5, "ret_6m": 2.8, "ret_12m": 5.2, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "银行理财", "product_code": "W_R3_003", "product_name": "招银均衡多资产R3（合成）", "product_type": "混合类", "category": "混合类", "risk_bucket": "R3", "risk_note": "银行理财披露 R 级（以购买平台为准）", "where": "招商银行", "purchase_status": "开放申购", "daily_limit": null, "benchmark": "3.00%-4.00%", "ret_1m": 0.45, "ret_3m": 1.25, "ret_6m": 2.6, "ret_12m": 4.9, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_MIX_002", "product_name": "安享二级债基A（合成）", "product_type": "债券型-混合二级", "category": "债券型", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.48, "ret_3m": 1.3, "ret_6m": 2.45, "ret_12m": 4.7, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}}, "disclaimer": "仅供个人研究记录，不构成投资建议。数据来自公开渠道或用户导入，可能滞后；R 档位映射为参考口径，实际以基金/理财公告与销售平台页面为准。", "note": "候选仅按规则（档位/品类/阶段收益/申购状态）排序筛选，未考虑你的风险承受能力、税务与个人情况，不构成投资建议。"}, "gap_candidates": [{"risk_bucket": "R2", "gap": 5.43, "note": "按规则筛选的候选，仅供个人研究记录，不构成投资建议", "items": [{"kind": "公募基金", "product_code": "F_BOND_005", "product_name": "增强收益一级债A（合成）", "product_type": "债券型-混合一级", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.4, "ret_3m": 1.15, "ret_6m": 2.3, "ret_12m": 4.3, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_001", "product_name": "稳健纯债债券A（合成）", "product_type": "债券型-长债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.32, "ret_3m": 0.95, "ret_6m": 1.88, "ret_12m": 3.62, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_BOND_002", "product_name": "安盈中短债C（合成）", "product_type": "债券型-中短债", "category": "债券型", "risk_bucket": "R2", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.28, "ret_3m": 0.82, "ret_6m": 1.6, "ret_12m": 3.05, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}, {"risk_bucket": "R3", "gap": 7.98, "note": "按规则筛选的候选，仅供个人研究记录，不构成投资建议", "items": [{"kind": "公募基金", "product_code": "F_FOF_001", "product_name": "稳健均衡FOF（合成）", "product_type": "FOF-均衡型", "category": "FOF", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.6, "ret_3m": 1.7, "ret_6m": 3.1, "ret_12m": 5.6, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "公募基金", "product_code": "F_MIX_001", "product_name": "稳健增利偏债混合A（合成）", "product_type": "混合型-偏债", "category": "混合型", "risk_bucket": "R3", "risk_note": "参考档位（按品类映射，非渠道官方评级）", "where": "支付宝 / 银行代销（请在平台搜索代码确认）", "purchase_status": "开放申购", "daily_limit": 100000000, "ret_1m": 0.55, "ret_3m": 1.5, "ret_6m": 2.8, "ret_12m": 5.2, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}, {"kind": "银行理财", "product_code": "W_R3_003", "product_name": "招银均衡多资产R3（合成）", "product_type": "混合类", "category": "混合类", "risk_bucket": "R3", "risk_note": "银行理财披露 R 级（以购买平台为准）", "where": "招商银行", "purchase_status": "开放申购", "daily_limit": null, "benchmark": "3.00%-4.00%", "ret_1m": 0.45, "ret_3m": 1.25, "ret_6m": 2.6, "ret_12m": 4.9, "as_of": "2026-12-31", "source": "合成样例（非真实数据）"}]}], "lookthrough": {"top_companies": [{"stock_code": "NVDA", "stock_name": "英伟达（合成）", "contribution_pct": 2.68, "via_funds": ["F_QDII_001", "F_ETF_001"]}, {"stock_code": "AAPL", "stock_name": "苹果（合成）", "contribution_pct": 2.12, "via_funds": ["F_QDII_001"]}, {"stock_code": "00700", "stock_name": "腾讯控股（合成）", "contribution_pct": 1.86, "via_funds": ["F_ETF_001"]}, {"stock_code": "MSFT", "stock_name": "微软（合成）", "contribution_pct": 1.54, "via_funds": ["F_QDII_001"]}, {"stock_code": "TSM", "stock_name": "台积电（合成）", "contribution_pct": 1.21, "via_funds": ["F_QDII_001", "F_ETF_001"]}, {"stock_code": "09988", "stock_name": "阿里巴巴（合成）", "contribution_pct": 1.08, "via_funds": ["F_ETF_001"]}, {"stock_code": "600519", "stock_name": "贵州茅台（合成）", "contribution_pct": 0.92, "via_funds": ["F_EQ_001"]}, {"stock_code": "300750", "stock_name": "宁德时代（合成）", "contribution_pct": 0.78, "via_funds": ["F_EQ_001"]}], "skipped": [], "report_periods": ["2026Q3（合成样例）"], "note": "合成穿透样例：贡献 = 持仓权重 × 基金最近披露报告期前十大重仓股权重，为估算；真实穿透请用 build --live-lookthrough。"}, "advice": {"items": [{"as_of": "2026-12-31", "held_days": 20, "action": "locked", "action_label": "锁定期", "reasons": ["最短持有期 30 天，还差 10 天可赎回"], "notes": ["同期限（8-30天）可比样本不足，比较已退化为同风险档位"], "product": {"product_code": "W_R2_001", "product_name": "招银稳健30天持有R2（合成）", "short_name": "", "risk_level": "R2", "product_type": "固收类", "term": "30天持有", "term_days": 30.0, "tenor_group": "未知", "open_form": "", "purchase_status": "开放申购", "due_date": "", "ret_1m": 0.18, "ret_3m": 0.55, "ret_6m": 1.12, "ret_12m": 2.35, "management_fee": null, "sales_fee": null, "custody_fee": null, "redemption_fee": null, "channel": "招商银行", "issuer": "招银理财（合成）", "source": "合成样例（非真实数据）", "source_url": null}, "peer_stats": {"peer_count": 4, "percentile_metric": "ret_12m", "percentile": null, "peer_median": null, "switch_metric": "ret_3m", "switch_peer_median": 0.63, "switch_peer_count": 0}, "alternatives": [], "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。", "holding": {"channel": "招商银行", "risk_bucket": "R2", "amount_cny": 50000.0}}, {"as_of": "2026-12-31", "held_days": 45, "action": "locked", "action_label": "锁定期", "reasons": ["最短持有期 90 天，还差 45 天可赎回"], "notes": ["同期限（31-90天）可比样本不足，比较已退化为同风险档位"], "product": {"product_code": "W_R3_001", "product_name": "汇丰代销稳添利R3（合成）", "short_name": "", "risk_level": "R3", "product_type": "固收增强", "term": "90天", "term_days": 90.0, "tenor_group": "未知", "open_form": "", "purchase_status": "开放申购", "due_date": "", "ret_1m": 0.3, "ret_3m": 0.9, "ret_6m": 1.85, "ret_12m": 3.6, "management_fee": null, "sales_fee": null, "custody_fee": null, "redemption_fee": null, "channel": "汇丰银行", "issuer": "兴银理财（合成）", "source": "合成样例（非真实数据）", "source_url": null}, "peer_stats": {"peer_count": 3, "percentile_metric": "ret_12m", "percentile": null, "peer_median": null, "switch_metric": "ret_3m", "switch_peer_median": 1.05, "switch_peer_count": 0}, "alternatives": [], "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。", "holding": {"channel": "招商银行", "risk_bucket": "R3", "amount_cny": 20000.0}}, {"as_of": "2026-12-31", "held_days": 200, "action": "insufficient_data", "action_label": "数据不足", "reasons": ["同风险档位+同期限样本不足（需 >= 5 只可比产品），暂不给出换仓判断"], "notes": ["同期限（91-180天）可比样本不足，比较已退化为同风险档位"], "product": {"product_code": "W_R2_002", "product_name": "汇丰稳健红利R2（合成）", "short_name": "", "risk_level": "R2", "product_type": "固收类", "term": "180天", "term_days": 180.0, "tenor_group": "未知", "open_form": "", "purchase_status": "开放申购", "due_date": "", "ret_1m": 0.2, "ret_3m": 0.62, "ret_6m": 1.25, "ret_12m": 2.55, "management_fee": null, "sales_fee": null, "custody_fee": null, "redemption_fee": null, "channel": "汇丰银行", "issuer": "汇丰代销理财（合成）", "source": "合成样例（非真实数据）", "source_url": null}, "peer_stats": {"peer_count": 4, "percentile_metric": "ret_12m", "percentile": null, "peer_median": null, "switch_metric": "ret_3m", "switch_peer_median": 0.62, "switch_peer_count": 0}, "alternatives": [], "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现， 净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。", "holding": {"channel": "汇丰银行", "risk_bucket": "R2", "amount_cny": 30000.0}}], "skipped": [], "note": ""}, "ranking": null, "data_sources": [{"name": "公募基金（净值/阶段收益/类型/申购状态）", "source": "AkShare / 东方财富公开排行（fund_open_fund_rank_em + fund_name_em + fund_purchase_em）", "as_of": "2026-12-31", "note": "只读公开排行；不含用户持仓明细"}, {"name": "银行理财 R2/R3 产品表", "source": "用户导入 CSV（支付宝/银行 App 抄录或导出）", "as_of": "2026-12-31", "note": "无公开 API；未抓取任何 App 数据"}, {"name": "我的持仓", "source": "用户提供脱敏 CSV", "as_of": "2026-12-31", "note": "本地读取，不上传"}]};
 
 function el(tag, cls, text){
   const n = document.createElement(tag);
@@ -572,7 +640,7 @@ function render(){
   document.getElementById('privacy').innerHTML = '';
   const priv = document.getElementById('privacy');
   [
-    '本页为本地静态 Demo：数据由 Python 端计算后写入快照，网页只负责展示；不连接任何交易或下单接口。',
+    '本页为本地静态 Demo：数据由 Python 端计算后写入快照，网页只负责展示；不连接任何交易或下单接口。「问一问」由本机 chat-server 调用本地 Ollama 只读工具，不向外部发送数据。',
     '阶段收益为区间历史收益，不代表未来；组合加权收益按当前持仓权重对已知数据加权，不是实际账户收益。',
     'R 档位：持仓与银行理财以你录入的 R 级为准；公募基金候选的 R2/R3 为「品类 → 档位」参考映射，不是渠道官方评级。',
     '银行理财货架：兴银理财官网、浦发银行官网、兴业银行官网的公开页面/公开 JSON 低频读取（本地缓存）；不抓取支付宝/银行 App、不绕过中国理财网签名与验证码；其余渠道用你导入的 CSV 或截图。',
@@ -592,8 +660,229 @@ document.querySelectorAll('#tabs button').forEach(btn => {
     btn.classList.add('active');
     const target = document.getElementById('tab-' + btn.dataset.tab);
     if (target) target.classList.add('active');
+    if (btn.dataset.tab === 'chat') loadChatSuggestions();
   });
 });
+
+
+// ---------- 问一问（本地 chat-server） ----------
+const CHAT_REMOTE = location.protocol === 'file:' ? 'http://127.0.0.1:8787' : '';
+let chatSessionId = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+let chatBusy = false;
+let chatSuggestLoaded = false;
+let chatAttachment = null;
+function chatUrl(path){ return CHAT_REMOTE + path; }
+function chatLogEl(){ return document.getElementById('chatLog'); }
+function chatScroll(){ const l = chatLogEl(); if (l) l.scrollTop = l.scrollHeight; }
+function chatAddMsg(role, text, attach){
+  const log = chatLogEl();
+  const emptyEl = document.getElementById('chatEmpty'); if (emptyEl) emptyEl.style.display = 'none';
+  const row = el('div', 'chat-msg ' + role);
+  const tools = el('div', 'chat-tools');
+  const body = el('div', 'chat-body', text || '');
+  if (role === 'assistant') row.appendChild(el('div', 'chat-role', '投研助手'));
+  if (attach) {
+    const a = el('div', 'chat-msg-attach');
+    const img = document.createElement('img'); img.src = attach.previewUrl; img.alt = '产品截图';
+    a.appendChild(img); a.appendChild(document.createTextNode('产品截图 · ' + attach.summary));
+    row.appendChild(a);
+  }
+  row.appendChild(tools); row.appendChild(body);
+  log.appendChild(row); chatScroll();
+  return { row: row, tools: tools, body: body };
+}
+function chatAttachSummary(d){
+  const parts = [];
+  if (d.code_hint) parts.push(d.code_hint);
+  if (d.held_days !== null && d.held_days !== undefined) parts.push('持有 ' + d.held_days + ' 天');
+  if (d.amount_cny !== null && d.amount_cny !== undefined) parts.push('¥' + Number(d.amount_cny).toLocaleString('zh-CN'));
+  parts.push('识别 ' + (d.chars || 0) + ' 字');
+  return parts.join(' · ');
+}
+function renderChatAttachment(){
+  const box = document.getElementById('chatAttachBox');
+  if (!box) return;
+  if (!chatAttachment) { box.hidden = true; return; }
+  box.hidden = false;
+  const thumb = document.getElementById('chatAttachThumb'); if (thumb) thumb.src = chatAttachment.previewUrl;
+  const title = document.getElementById('chatAttachTitle'); if (title) title.textContent = chatAttachment.name || '产品截图';
+  const info = document.getElementById('chatAttachInfo');
+  if (info) info.textContent = chatAttachment.summary + ' · OCR：' + chatAttachment.text.slice(0, 42) + (chatAttachment.text.length > 42 ? '…' : '');
+}
+function clearChatAttachment(){ chatAttachment = null; renderChatAttachment(); }
+async function handleChatFile(file){
+  if (!file) return;
+  const status = document.getElementById('chatStatus');
+  if (file.size > 4 * 1024 * 1024) { if (status) status.textContent = '截图过大（上限 4 MB）'; return; }
+  const btn = document.getElementById('chatAttachBtn'); if (btn) btn.disabled = true;
+  if (status) status.textContent = '正在本地识别截图（macOS Vision，不上传云端）…';
+  try {
+    const dataUrl = await new Promise(function(resolve, reject){
+      const fr = new FileReader();
+      fr.onload = function(){ resolve(fr.result); };
+      fr.onerror = function(){ reject(new Error('读取图片失败')); };
+      fr.readAsDataURL(file);
+    });
+    const b64 = String(dataUrl).slice(String(dataUrl).indexOf(',') + 1);
+    const r = await fetch(chatUrl('/api/screenshot'), {
+      method: 'POST', headers: {'content-type': 'application/json'},
+      body: JSON.stringify({ image_base64: b64, filename: file.name || 'shot.png' })
+    });
+    const d = await r.json().catch(function(){ return {}; });
+    if (!r.ok) throw new Error(d.error || ('服务返回 ' + r.status));
+    chatAttachment = { name: file.name || '产品截图', previewUrl: dataUrl, text: d.text || '', summary: chatAttachSummary(d) };
+    renderChatAttachment();
+    if (status) status.textContent = '截图识别完成，可补充问题后发送（也可以直接发送）';
+  } catch (e) {
+    if (status) status.textContent = '截图识别失败：' + (e && e.message ? e.message : e) + '；可直接用文字输入。';
+  } finally {
+    if (btn) btn.disabled = false;
+    const fi = document.getElementById('chatFile'); if (fi) fi.value = '';
+  }
+}
+function chatRenderSuggestions(list){
+  const box = document.getElementById('chatSuggest'); if (!box) return;
+  box.innerHTML = '';
+  (list || []).forEach(function(q){
+    const b = el('button', '', q); b.type = 'button';
+    b.addEventListener('click', function(){ askChat(q); });
+    box.appendChild(b);
+  });
+}
+async function loadChatSuggestions(force){
+  if (chatSuggestLoaded && !force) return;
+  const status = document.getElementById('chatStatus');
+  try {
+    const r = await fetch(chatUrl('/api/suggestions'));
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    chatSuggestLoaded = true;
+    chatRenderSuggestions(d.suggestions || []);
+    if (status) status.textContent = '';
+  } catch (e) {
+    chatRenderSuggestions(['我的组合有哪些档位缺口？该补什么候选？', 'R2 理财里安全系数最高的有哪些？', '我持仓里的银行理财有哪些？近 1 年收益如何？']);
+    if (status) status.textContent = '未连接本地对话服务（' + chatUrl('') + '）：先运行 invest-agent chat-server --data-dir local/live_demo，再刷新。';
+  }
+}
+function chatApplyEvent(a, ev, status){
+  if (ev.type === 'tool') {
+    if (ev.phase === 'start') {
+      a.tools.style.display = 'flex';
+      const chip = el('span', 'chat-tool', '· ' + (ev.label || ev.name));
+      chip.dataset.name = ev.name;
+      a.tools.appendChild(chip);
+      if (status) status.textContent = '正在调用工具：' + (ev.label || ev.name);
+    } else {
+      const chips = Array.prototype.slice.call(a.tools.querySelectorAll('.chat-tool')).reverse();
+      for (const c of chips) {
+        if (c.dataset.name === ev.name && !c.dataset.done) {
+          c.dataset.done = '1';
+          if (!ev.ok) { c.classList.add('fail'); c.textContent += '（失败）'; }
+          break;
+        }
+      }
+      if (status) status.textContent = '正在整理答案…';
+    }
+    chatScroll();
+  } else if (ev.type === 'delta') {
+    a.body.textContent += ev.text || '';
+    if (status) status.textContent = '正在生成…';
+    chatScroll();
+  } else if (ev.type === 'done') {
+    if (ev.reply) a.body.textContent = ev.reply;
+    if (status) status.textContent = '';
+    return true;
+  } else if (ev.type === 'error') {
+    a.body.textContent += (a.body.textContent ? '\n' : '') + '⚠ ' + (ev.message || '请求失败');
+    a.row.classList.add('error');
+    if (status) status.textContent = '';
+    return true;
+  }
+  return false;
+}
+async function askChat(text){
+  text = String(text || '').trim();
+  if (chatBusy) return;
+  const att = chatAttachment;
+  if (!text && !att) return;
+  chatBusy = true;
+  const input = document.getElementById('chatInput');
+  const send = document.getElementById('chatSend');
+  const status = document.getElementById('chatStatus');
+  if (send) send.disabled = true;
+  if (input) input.value = '';
+  clearChatAttachment();
+  if (status) status.textContent = '正在连接本地 Agent…';
+  chatAddMsg('user', text || '我发了一张产品截图，请识别是什么产品，并帮我看看。', att ? {previewUrl: att.previewUrl, summary: att.summary} : null);
+  const a = chatAddMsg('assistant', '');
+  let finished = false;
+  const apply = function(ev){ if (!finished) finished = chatApplyEvent(a, ev, status); };
+  try {
+    const payload = { message: text, session_id: chatSessionId, stream: true };
+    if (att) payload.attachment_text = att.text;
+    const resp = await fetch(chatUrl('/api/chat'), {
+      method: 'POST',
+      headers: {'content-type': 'application/json', 'Accept': 'text/event-stream'},
+      body: JSON.stringify(payload)
+    });
+    if (!resp.ok || !resp.body) {
+      let msg = '服务返回 ' + resp.status;
+      try { const j = await resp.json(); if (j && j.error) msg = j.error; } catch (e) {}
+      throw new Error(msg);
+    }
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    let buf = '';
+    const consume = function(txt){
+      buf += txt;
+      const parts = buf.split('\n\n');
+      buf = parts.pop();
+      parts.forEach(function(block){
+        const lines = block.split('\n').filter(function(l){ return l.indexOf('data:') === 0; });
+        if (!lines.length) return;
+        try { apply(JSON.parse(lines.join('\n').slice(5).trim())); } catch (e) {}
+      });
+    };
+    for (;;) {
+      const rd = await reader.read();
+      if (rd.done) break;
+      consume(dec.decode(rd.value, {stream: true}));
+    }
+    consume(dec.decode());
+    if (!finished) apply({ type: 'error', message: '服务未返回完整结果，请重试' });
+  } catch (err) {
+    if (!finished) apply({ type: 'error', message: '连接失败：' + (err && err.message ? err.message : err) + '。请先在本机运行 invest-agent chat-server --data-dir local/live_demo（或直接打开 http://127.0.0.1:8787/）' });
+  } finally {
+    chatBusy = false;
+    if (send) send.disabled = false;
+    chatScroll();
+  }
+}
+(function initChat(){
+  const form = document.getElementById('chatForm');
+  if (!form) return;
+  form.addEventListener('submit', function(e){ e.preventDefault(); const input = document.getElementById('chatInput'); askChat(input ? input.value : ''); });
+  const attachBtn = document.getElementById('chatAttachBtn');
+  const fileInput = document.getElementById('chatFile');
+  if (attachBtn && fileInput) {
+    attachBtn.addEventListener('click', function(){ fileInput.click(); });
+    fileInput.addEventListener('change', function(){ if (fileInput.files && fileInput.files[0]) handleChatFile(fileInput.files[0]); });
+  }
+  const attachRemove = document.getElementById('chatAttachRemove');
+  if (attachRemove) attachRemove.addEventListener('click', clearChatAttachment);
+  const clear = document.getElementById('chatClear');
+  if (clear) clear.addEventListener('click', function(){
+    if (chatBusy) return;
+    const old = chatSessionId;
+    clearChatAttachment();
+    fetch(chatUrl('/api/session/' + encodeURIComponent(old)), { method: 'DELETE' }).catch(function(){});
+    chatSessionId = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const log = chatLogEl();
+    if (log) log.innerHTML = '<div class="chat-empty" id="chatEmpty"><div class="hint" style="margin:0">可以这样问（点一条试试）：</div><div class="chat-suggest" id="chatSuggest"></div></div>';
+    const status = document.getElementById('chatStatus'); if (status) status.textContent = '';
+    chatSuggestLoaded = false; loadChatSuggestions();
+  });
+})();
 
 if (SNAPSHOT) render();
 </script>

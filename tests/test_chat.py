@@ -1,0 +1,460 @@
+"""Chat engine + HTTP/SSE server tests (no LLM, no network: fake backend)."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+from starlette.testclient import TestClient
+
+from invest_agent.chat.engine import (
+    MAX_ATTACHMENT_CHARS,
+    ChatEngine,
+    ChatInputError,
+    SessionStore,
+    compose_user_message,
+    friendly_tool_name,
+    sanitize_session_id,
+    sse_encode,
+    validate_attachment,
+    validate_message,
+)
+from invest_agent.chat.server import create_app
+
+
+class FakeBackend:
+    name = "fake"
+
+    def __init__(self, events=None, *, delay=0.0, hang=False):
+        self.events = events if events is not None else DEFAULT_EVENTS
+        self.delay = delay
+        self.hang = hang
+        self.calls = []
+
+    def describe(self):
+        return {"backend": "fake", "model": "fake-1"}
+
+    async def stream(self, history, message):
+        self.calls.append({"history": list(history), "message": message})
+        if self.hang:
+            await asyncio.sleep(5)
+            return
+        for ev in self.events:
+            if self.delay:
+                await asyncio.sleep(self.delay)
+            yield dict(ev)
+
+
+DEFAULT_EVENTS = [
+    {"type": "tool", "phase": "start", "name": "list_holdings", "label": "查持仓明细", "arguments": {}},
+    {"type": "tool", "phase": "done", "name": "list_holdings", "label": "查持仓明细", "ok": True},
+    {"type": "delta", "text": "你有 2 只"},
+    {"type": "delta", "text": "银行理财。"},
+]
+SNAP = {
+    "meta": {"as_of": "2026-12-31", "mode": "fixture", "disclaimer": "仅供研究，不构成投资建议。"},
+    "ranking": {"sections": [], "boards": []},
+    "advice": {"items": [{"held_days": 45, "product": {"product_code": "9S65024A"}}]},
+}
+
+
+def make_engine(backend=None, **kw):
+    backend = backend or FakeBackend()
+    return ChatEngine(backend, snapshot_provider=lambda: SNAP, **kw)
+
+
+def parse_sse(text: str) -> list[dict]:
+    out = []
+    for block in text.split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("data: "):
+                out.append(json.loads(line[6:]))
+    return out
+
+
+# --------------------------------------------------------------------------- unit
+
+
+def test_validate_message():
+    assert validate_message("  hi  ") == "hi"
+    for bad in ("", "   ", None, 123, ["x"]):
+        with pytest.raises(ChatInputError):
+            validate_message(bad)
+    with pytest.raises(ChatInputError):
+        validate_message("a" * 501)
+    assert len(validate_message("a" * 500)) == 500
+
+
+def test_sanitize_session_id():
+    assert sanitize_session_id("abc_123") == "abc_123"
+    for bad in (None, "", "../etc", "a" * 65, "has space", 123):
+        sid = sanitize_session_id(bad)
+        assert sid and sid.startswith("s") and len(sid) <= 64
+
+
+def test_friendly_tool_name():
+    assert friendly_tool_name("invest---list_holdings") == "list_holdings"
+    assert friendly_tool_name("get_gaps") == "get_gaps"
+
+
+def test_sse_encode_is_single_data_block():
+    s = sse_encode({"type": "delta", "text": "你好"})
+    assert s.startswith("data: ") and s.endswith("\n\n")
+    assert json.loads(s[6:].strip())["text"] == "你好"
+
+
+def test_session_store_trim_and_evict():
+    st = SessionStore(max_turns=2, max_sessions=2)
+    st.append_turn("a", "u1", "a1")
+    st.append_turn("a", "u2", "a2")
+    st.append_turn("a", "u3", "a3")
+    h = st.history("a")
+    assert [m["content"] for m in h] == ["u2", "a2", "u3", "a3"]
+    st.append_turn("b", "u", "a")
+    st.append_turn("c", "u", "a")
+    assert len(st) == 2
+    assert st.history("a") == []  # least-recently-created sessions are evicted first
+    assert len(st.history("b")) == 2 and len(st.history("c")) == 2
+    # the session just written is never evicted, even with max_sessions=1
+    st2 = SessionStore(max_turns=2, max_sessions=1)
+    st2.append_turn("a", "u1", "a1")
+    st2.append_turn("a", "u2", "a2")
+    assert len(st2.history("a")) == 4
+
+
+async def _collect(eng, message, sid, attachment_text=""):
+    return [e async for e in eng.turn(message, sid, attachment_text=attachment_text)]
+
+
+def test_engine_turn_events_and_history():
+    backend = FakeBackend()
+    eng = make_engine(backend)
+    evs = asyncio.run(_collect(eng, "我持仓里有哪些银行理财？", "sess1"))
+    assert evs[0] == {"type": "start", "session_id": "sess1"}
+    kinds = [e["type"] for e in evs]
+    assert kinds == ["start", "tool", "tool", "delta", "delta", "done"]
+    assert evs[1]["label"] == "查持仓明细" and evs[1]["phase"] == "start"
+    assert evs[2]["ok"] is True
+    done = evs[-1]
+    assert done["reply"] == "你有 2 只银行理财。"
+    assert done["tools"] == [{"name": "list_holdings", "label": "查持仓明细", "ok": True}]
+    assert done["meta"]["as_of"] == "2026-12-31" and done["meta"]["has_ranking"] is True
+    assert len(eng.store.history("sess1")) == 2
+
+    # second turn carries the previous user+assistant pair into the backend
+    evs2 = asyncio.run(_collect(eng, "再详细点", "sess1"))
+    assert evs2[-1]["type"] == "done"
+    second = backend.calls[1]
+    assert second["message"] == "再详细点"
+    assert [(m["role"], m["content"]) for m in second["history"]] == [
+        ("user", "我持仓里有哪些银行理财？"),
+        ("assistant", "你有 2 只银行理财。"),
+    ]
+
+
+def test_engine_tool_error_is_forwarded_and_marked():
+    backend = FakeBackend(
+        [
+            {"type": "tool", "phase": "start", "name": "screen_products", "label": "筛候选产品"},
+            {"type": "tool", "phase": "done", "name": "screen_products", "ok": False},
+            {"type": "delta", "text": "工具报错，暂无数据。"},
+        ]
+    )
+    eng = make_engine(backend)
+    evs = asyncio.run(_collect(eng, "q", "s"))
+    done = evs[-1]
+    assert done["type"] == "done"
+    assert done["tools"][0]["ok"] is False
+
+
+def test_engine_backend_error_event_no_history():
+    backend = FakeBackend([{"type": "error", "message": "Ollama 不可达"}])
+    eng = make_engine(backend)
+    evs = asyncio.run(_collect(eng, "q", "s"))
+    assert evs[-1]["type"] == "error" and evs[-1]["code"] == "upstream"
+    assert eng.store.history("s") == []
+
+
+def test_engine_empty_reply_is_error():
+    backend = FakeBackend([{"type": "tool", "phase": "start", "name": "get_gaps", "label": "查档位缺口"}])
+    eng = make_engine(backend)
+    evs = asyncio.run(_collect(eng, "q", "s"))
+    assert evs[-1]["type"] == "error" and evs[-1]["code"] == "empty"
+    assert eng.store.history("s") == []
+
+
+def test_engine_timeout():
+    eng = make_engine(FakeBackend(hang=True), timeout_s=0.05)
+    evs = asyncio.run(_collect(eng, "q", "s"))
+    assert evs[-1]["type"] == "error" and evs[-1]["code"] == "timeout"
+    assert "超时" in evs[-1]["message"]
+
+
+def test_engine_suggestions_snapshot_aware():
+    eng = make_engine()
+    s = eng.suggestions()
+    assert 3 <= len(s) <= 5
+    assert any("9S65024A" in x for x in s)
+    assert any("R2" in x for x in s)
+    empty = ChatEngine(FakeBackend(), snapshot_provider=lambda: {})
+    assert empty.meta()["ready"] is False
+    assert len(empty.suggestions()) == 2
+
+
+# --------------------------------------------------------------------------- server
+
+
+def make_app_for_test(engine=None):
+    return create_app(engine or make_engine(), web_index=None)
+
+
+def _client(engine=None, **kw):
+    app = make_app_for_test(engine)
+    return TestClient(app), app
+
+
+def test_health_and_suggestions():
+    client, _ = _client()
+    h = client.get("/api/health").json()
+    assert h["ok"] is True and h["service"] == "invest-agent-chat"
+    assert h["backend"]["model"] == "fake-1"
+    assert h["snapshot"]["as_of"] == "2026-12-31"
+    assert h["limits"]["max_message_chars"] == 500
+    s = client.get("/api/suggestions").json()
+    assert s["snapshot"]["has_advice"] is True and s["suggestions"]
+
+
+def test_root_serves_web_page(tmp_path):
+    page = tmp_path / "index.html"
+    page.write_text("<!doctype html><title>问一问</title>", encoding="utf-8")
+    client = TestClient(create_app(make_engine(), web_index=page))
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "text/html" in r.headers["content-type"]
+    assert "问一问" in r.text
+    missing = TestClient(create_app(make_engine(), web_index=tmp_path / "nope.html"))
+    r2 = missing.get("/")
+    assert r2.status_code == 200
+    assert r2.json()["service"] == "invest-agent-chat"
+
+
+def test_chat_sse_stream():
+    client, _ = _client()
+    r = client.post("/api/chat", json={"message": "我持仓里有哪些银行理财？", "session_id": "abc", "stream": True})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+    evs = parse_sse(r.text)
+    assert [e["type"] for e in evs] == ["start", "tool", "tool", "delta", "delta", "done"]
+    assert evs[0]["session_id"] == "abc"
+    assert evs[-1]["reply"] == "你有 2 只银行理财。"
+    assert evs[-1]["meta"]["disclaimer"].startswith("仅供研究")
+
+
+def test_chat_non_stream_and_session_reset():
+    client, _ = _client()
+    r = client.post("/api/chat", json={"message": "q1", "session_id": "s9", "stream": False})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["reply"] == "你有 2 只银行理财。"
+    assert data["session_id"] == "s9"
+    assert data["tools"][0]["name"] == "list_holdings"
+
+    r2 = client.post("/api/chat", json={"message": "q2", "session_id": "s9", "stream": False})
+    assert r2.status_code == 200
+    r3 = client.delete("/api/session/s9")
+    assert r3.json() == {"ok": True, "session_id": "s9"}
+
+
+def test_chat_stream_false_is_default_for_json_accept():
+    client, _ = _client()
+    r = client.post("/api/chat", json={"message": "q"}, headers={"accept": "application/json"})
+    assert r.status_code == 200 and r.json()["reply"]
+
+
+@pytest.mark.parametrize(
+    "body,status",
+    [
+        (b"not json", 400),
+        (json.dumps([1, 2]).encode(), 400),
+        (json.dumps({"message": "   "}).encode(), 400),
+        (json.dumps({"message": 123}).encode(), 400),
+        (json.dumps({"message": "x" * 501}).encode(), 400),
+    ],
+)
+def test_chat_bad_requests(body, status):
+    client, _ = _client()
+    r = client.post("/api/chat", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == status
+    assert r.json()["code"] == "bad_request"
+
+
+def test_chat_stream_error_event():
+    eng = make_engine(FakeBackend([{"type": "error", "message": "Ollama 不可达"}]))
+    client, _ = _client(eng)
+    r = client.post("/api/chat", json={"message": "q", "stream": True})
+    assert r.status_code == 200
+    evs = parse_sse(r.text)
+    assert evs[-1]["type"] == "error" and evs[-1]["code"] == "upstream"
+    assert "Ollama" in evs[-1]["message"]
+
+
+def test_chat_non_stream_error_status():
+    eng = make_engine(FakeBackend([{"type": "error", "message": "boom"}]))
+    client, _ = _client(eng)
+    r = client.post("/api/chat", json={"message": "q", "stream": False})
+    assert r.status_code == 502
+    assert r.json()["code"] == "upstream"
+
+
+def test_chat_busy_when_lock_held():
+    app = make_app_for_test()
+
+    async def grab():
+        await app.state.turn_lock.acquire()
+
+    async def release():
+        app.state.turn_lock.release()
+
+    with TestClient(app) as client:
+        app.state.lock_wait_s = 0.05
+        client.portal.call(grab)
+        try:
+            r = client.post("/api/chat", json={"message": "q", "stream": False})
+            assert r.status_code == 503
+            assert r.json()["code"] == "busy"
+        finally:
+            client.portal.call(release)
+
+
+def test_session_id_invalid_is_replaced_not_rejected():
+    client, _ = _client()
+    r = client.post("/api/chat", json={"message": "q", "session_id": "../../etc", "stream": False})
+    assert r.status_code == 200
+    assert r.json()["session_id"] != "../../etc"
+    assert r.json()["session_id"].startswith("s")
+
+
+# --------------------------------------------------------------------------- screenshot attachment
+
+
+def test_attachment_validation_and_compose():
+    assert validate_attachment(None) == ""
+    assert validate_attachment("  OCR text  ") == "OCR text"
+    for bad in (123, ["x"], "a" * (MAX_ATTACHMENT_CHARS + 1)):
+        with pytest.raises(ChatInputError):
+            validate_attachment(bad)
+    assert compose_user_message("看看这个", "") == "看看这个"
+    composed = compose_user_message("", "产品代码：9K90055W\n已持有天数 60 天\n持有金额 30,000.00元")
+    assert "我发了一张产品截图" in composed
+    assert "[用户上传了产品截图" in composed and "9K90055W" in composed
+    assert "[OCR 结构化字段] product_code=9K90055W；held_days=60；amount_cny=30000.0" in composed
+    plain = compose_user_message("这只怎么样", "我的理财 固定收益类")
+    assert "[OCR 结构化字段]" not in plain
+
+
+def test_engine_turn_with_screenshot_attachment():
+    backend = FakeBackend()
+    eng = make_engine(backend)
+    evs = asyncio.run(
+        _collect(eng, "", "s-att", attachment_text="产品代码：9K90055W\n已持有天数 60 天")
+    )
+    assert evs[-1]["type"] == "done"
+    sent = backend.calls[0]["message"]
+    assert "我发了一张产品截图" in sent and "9K90055W" in sent
+    assert "已持有天数 60 天" in sent
+    hist = eng.store.history("s-att")
+    assert "9K90055W" in hist[0]["content"]
+
+
+def test_health_reports_screenshot_feature():
+    client, _ = _client()
+    h = client.get("/api/health").json()
+    assert h["limits"]["max_attachment_chars"] == MAX_ATTACHMENT_CHARS
+    assert isinstance(h["features"]["screenshot_ocr"], bool)
+    assert h["features"]["screenshot_max_bytes"] > 0
+
+
+def test_chat_with_attachment_over_http():
+    backend = FakeBackend()
+    client, _ = _client(make_engine(backend))
+    r = client.post(
+        "/api/chat",
+        json={"message": "", "attachment_text": "产品代码：9K90055W", "stream": False},
+    )
+    assert r.status_code == 200 and r.json()["reply"]
+    assert "9K90055W" in backend.calls[0]["message"]
+    r2 = client.post("/api/chat", json={"message": "q", "attachment_text": 123, "stream": False})
+    assert r2.status_code == 400 and r2.json()["code"] == "bad_request"
+    r3 = client.post(
+        "/api/chat",
+        json={"message": "q", "attachment_text": "x" * (MAX_ATTACHMENT_CHARS + 1), "stream": False},
+    )
+    assert r3.status_code == 400
+
+
+def _png_b64() -> str:
+    import base64
+
+    raw = b"\x89PNG\r\n\x1a\n" + b"0" * 24
+    return "data:image/png;base64," + base64.b64encode(raw).decode()
+
+
+def test_screenshot_endpoint_ok(monkeypatch):
+    from invest_agent.chat import intake
+
+    monkeypatch.setattr(intake, "ocr_available", lambda: True)
+    monkeypatch.setattr(
+        intake,
+        "ocr_image",
+        lambda path: "我的理财\n产品代码：9K90055W\n持有金额 30,000.00元\n已持有天数 60 天",
+    )
+    client, _ = _client()
+    r = client.post("/api/screenshot", json={"image_base64": _png_b64(), "filename": "shot.png"})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["ok"] is True
+    assert d["code_hint"] == "9K90055W"
+    assert d["held_days"] == 60 and d["amount_cny"] == 30000.0
+    assert d["chars"] == len(d["text"]) and d["truncated"] is False
+    assert "9K90055W" in d["text"]
+
+
+def test_screenshot_truncates_long_ocr(monkeypatch):
+    from invest_agent.chat import intake
+
+    monkeypatch.setattr(intake, "ocr_available", lambda: True)
+    monkeypatch.setattr(intake, "ocr_image", lambda path: "字" * (MAX_ATTACHMENT_CHARS + 50))
+    client, _ = _client()
+    d = client.post("/api/screenshot", json={"image_base64": _png_b64()}).json()
+    assert d["truncated"] is True and d["chars"] == MAX_ATTACHMENT_CHARS + 50
+    assert len(d["text"]) == MAX_ATTACHMENT_CHARS
+
+
+@pytest.mark.parametrize(
+    "body,status,code",
+    [
+        ({"image_base64": ""}, 400, "bad_request"),
+        ({"image_base64": "not base64!!"}, 400, "bad_request"),
+        ({"image_base64": _png_b64(), "filename": "x.gif"}, 400, "bad_request"),
+        ({"image_base64": "A" * 6_000_000}, 413, "too_large"),
+    ],
+)
+def test_screenshot_bad_requests(body, status, code):
+    client, _ = _client()
+    r = client.post("/api/screenshot", json=body)
+    assert r.status_code == status
+    assert r.json()["code"] == code
+
+
+def test_screenshot_ocr_unavailable_and_no_text(monkeypatch):
+    from invest_agent.chat import intake
+
+    client, _ = _client()
+    monkeypatch.setattr(intake, "ocr_available", lambda: False)
+    r = client.post("/api/screenshot", json={"image_base64": _png_b64()})
+    assert r.status_code == 503 and r.json()["code"] == "ocr_unavailable"
+
+    monkeypatch.setattr(intake, "ocr_available", lambda: True)
+    monkeypatch.setattr(intake, "ocr_image", lambda path: "   ")
+    r2 = client.post("/api/screenshot", json={"image_base64": _png_b64()})
+    assert r2.status_code == 422 and r2.json()["code"] == "no_text"
