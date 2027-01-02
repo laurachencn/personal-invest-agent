@@ -192,3 +192,105 @@ def test_extract_markdown_tables_no_table_passthrough_and_edge_cases():
     _, tables2 = extract_markdown_tables(text2)
     row2 = tables2[0]["groups"][0]["rows"][0]
     assert row2["name"] == "only" and row2["c1"] == "—" and row2["c2"] == "—"
+
+
+def _advice_payload():
+    return {
+        "as_of": "2026-12-31",
+        "held_days": 60,
+        "action": "switch_candidate",
+        "action_label": "换仓候选",
+        "product": {
+            "product_code": "9K90055W",
+            "product_name": "兴银理财稳添利双周盈5号(14天最短持有期)日开固收类理财产品",
+            "risk_level": "R2",
+            "tenor_group": "8-30天",
+        },
+        "alternatives": [
+            {
+                "short_name": "兴银稳添利月盈86号D",
+                "product_code": "9K43086D",
+                "risk_level": "R2",
+                "tenor_group": "8-30天",
+                "purchase_status": "开放申购",
+                "ret_1m": 0.396679,
+                "ret_3m": 1.156924,
+                "ret_6m": 1.655838,
+                "ret_12m": 3.211426,
+                "management_fee": 0.05,
+                "latest_nav": 1.03262,
+            },
+            {
+                "short_name": "短期限无近1年",
+                "product_code": "9K00000A",
+                "tenor_group": "8-30天",
+                "purchase_status": "开放申购",
+                "ret_3m": 1.0,
+            },
+        ],
+        "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令。",
+    }
+
+
+def test_annualized_pct_prefers_year_then_compounds_short_windows():
+    from invest_agent.chat.tables import annualized_pct
+
+    assert annualized_pct({"ret_12m": 3.211426}) == 3.211426
+    short = annualized_pct({"ret_3m": 1.0})
+    assert short is not None and abs(short - ((1.01 ** 4) - 1) * 100) < 1e-6
+    m1 = annualized_pct({"ret_1m": 0.1})
+    assert m1 is not None and abs(m1 - ((1.001 ** 12) - 1) * 100) < 1e-6
+    assert annualized_pct({}) is None
+    assert annualized_pct({"latest_nav": 1.03}) is None  # NAV is never a yield
+    assert annualized_pct({"ret_3m": float("nan")}) is None
+    assert annualized_pct({"ret_3m": -150}) is None
+    assert annualized_pct({"ret_12m": 0.0}) == 0.0
+
+
+def test_build_advice_table_renders_product_rows_with_annualized_yield():
+    from invest_agent.chat.tables import build_advice_table
+
+    tbl = build_advice_table(_advice_payload(), table_id="t2")
+    assert tbl["kind"] == "advice" and tbl["id"] == "t2"
+    assert [c["label"] for c in tbl["columns"]] == ["产品", "年化收益率", "期限", "申购状态"]
+    assert len(tbl["groups"]) == 1
+    g = tbl["groups"][0]
+    assert "9K90055W" in g["title"] and "换仓候选" in g["subtitle"] and "持有 60 天" in g["subtitle"]
+    assert len(g["rows"]) == 2
+    r0 = g["rows"][0]
+    assert r0["name"] == "兴银稳添利月盈86号D" and r0["code"] == "9K43086D"
+    assert r0["annual"] == "+3.21%" and r0["tenor"] == "8-30天" and r0["status"] == "开放申购"
+    assert "latest_nav" not in r0 and "净值" not in str(r0)
+    # alternative without ret_12m is annualized from ret_3m (1% per quarter -> ~4.06%/yr)
+    assert g["rows"][1]["annual"] == "+4.06%"
+    assert "年化收益率" in tbl["footnote"] and "不含净值" in tbl["footnote"]
+
+
+def test_build_advice_table_accepts_holding_advice_items_and_empty_cases():
+    from invest_agent.chat.tables import build_advice_table
+
+    payload = {
+        "as_of": "2026-12-31",
+        "items": [
+            {
+                "product_code": "9S65024A",
+                "product_name": "丰利逸动11个月持有期2A",
+                "held_days": 45,
+                "action_label": "锁定期",
+                "alternatives": [
+                    {"short_name": "稳利恒盈K 12个月B", "product_code": "9K218110",
+                     "tenor_group": "181-365天", "purchase_status": "开放申购", "ret_12m": 5.081672}
+                ],
+            },
+            {"product_code": "X", "product_name": "无候选", "alternatives": []},
+        ],
+        "disclaimer": "仅供个人研究记录，不构成投资建议。",
+    }
+    tbl = build_advice_table(payload)
+    assert len(tbl["groups"]) == 1  # groups without alternatives are skipped
+    g = tbl["groups"][0]
+    assert "9S65024A" in g["title"] and "锁定期" in g["subtitle"] and "持有 45 天" in g["subtitle"]
+    assert g["rows"][0]["annual"] == "+5.08%"
+    assert build_advice_table({}) is None
+    assert build_advice_table({"error": "x"}) is None
+    assert build_advice_table({"product": {}, "alternatives": []}) is None

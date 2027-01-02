@@ -6,6 +6,7 @@ Endpoints (see docs/03-CHAT-AGENT.md for the full contract):
 * ``GET  /api/suggestions``     suggested questions (snapshot-aware)
 * ``POST /api/chat``            ``{message, session_id?, stream?, attachment_text?}`` -> SSE or JSON
 * ``POST /api/screenshot``      ``{image_base64, filename?}`` -> local OCR text + field hints
+* ``POST /api/asr``             ``{audio_base64, format?}`` -> local speech-to-text (faster-whisper)
 * ``DELETE /api/session/{sid}`` forget one session's in-memory history
 * ``GET  /api/metrics``         turn telemetry: summary + recent turns (``?limit=``)
 * ``GET  /metrics``             local observability dashboard (apps/web/metrics.html)
@@ -16,6 +17,8 @@ Local demo only: no auth, binds 127.0.0.1 by default. Do not expose publicly.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import re
@@ -37,11 +40,20 @@ from .engine import (
     MAX_TOTAL_ATTACHMENT_CHARS,
     ChatEngine,
     ChatInputError,
+    MAX_MESSAGE_CHARS,
     sanitize_session_id,
     sse_encode,
     validate_attachment,
     validate_attachments,
     validate_message,
+)
+from .asr import (
+    ALLOWED_FORMATS as ASR_FORMATS,
+    ASRError,
+    ASRUnavailable,
+    asr_available,
+    asr_model_name,
+    transcribe_audio_bytes,
 )
 from .intake import MAX_IMAGE_BYTES, ScreenshotError, analyze_screenshot, ocr_available
 from .telemetry import Telemetry, instrument_turn
@@ -51,6 +63,10 @@ log = logging.getLogger(__name__)
 SERVICE_NAME = "invest-agent-chat"
 LOCK_WAIT_S = 45.0
 OCR_TIMEOUT_S = 90.0
+ASR_TIMEOUT_S = 120.0
+MAX_AUDIO_BYTES = 8 * 1024 * 1024
+MAX_AUDIO_BASE64_CHARS = 12 * 1024 * 1024
+MIN_AUDIO_BYTES = 240
 # SSE keep-alive: iOS WeChat drops a chunked response that stays silent for
 # ~1 min, and a local 7B model can think 40-120 s after a tool call.
 HEARTBEAT_S = 5.0
@@ -86,6 +102,7 @@ async def health(request: Request) -> JSONResponse:
                 "max_attachment_chars": MAX_ATTACHMENT_CHARS,
                 "max_attachments": MAX_ATTACHMENTS,
                 "max_total_attachment_chars": MAX_TOTAL_ATTACHMENT_CHARS,
+                "voice_max_bytes": MAX_AUDIO_BYTES,
                 "timeout_s": engine.timeout_s,
                 "history_turns": engine.store.max_turns,
             },
@@ -94,6 +111,8 @@ async def health(request: Request) -> JSONResponse:
                 "screenshot_max_bytes": MAX_IMAGE_BYTES,
                 "multi_screenshot": True,
                 "native_tables": True,
+                "voice_input": asr_available(),
+                "asr_model": asr_model_name() if asr_available() else "",
                 "resumable_turns": True,
                 "sse_heartbeat_s": float(getattr(request.app.state, "heartbeat_s", HEARTBEAT_S)),
                 "metrics_endpoint": "/api/metrics",
@@ -427,6 +446,79 @@ async def screenshot(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, **result})
 
 
+def _decode_audio_base64(raw: Any) -> tuple[bytes | None, JSONResponse | None]:
+    """Validate the base64 audio payload; returns (bytes, None) or (None, error response)."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None, JSONResponse({"error": "语音数据为空", "code": "bad_request"}, status_code=400)
+    s = raw.strip()
+    if s.startswith("data:"):
+        head, _, rest = s.partition(",")
+        if ";base64" not in head:
+            return None, JSONResponse({"error": "语音数据格式不正确", "code": "bad_request"}, status_code=400)
+        s = rest
+    s = "".join(s.split())
+    if len(s) > MAX_AUDIO_BASE64_CHARS:
+        return None, JSONResponse(
+            {"error": f"语音过长（最大 {MAX_AUDIO_BYTES // (1024 * 1024)} MB），请控制在 60 秒内", "code": "too_large"},
+            status_code=413,
+        )
+    try:
+        data = base64.b64decode(s, validate=True)
+    except (binascii.Error, ValueError):
+        return None, JSONResponse({"error": "语音数据不是合法的 base64", "code": "bad_request"}, status_code=400)
+    if len(data) < MIN_AUDIO_BYTES:
+        return None, JSONResponse({"error": "录音太短，请按住多说一会儿", "code": "too_short"}, status_code=400)
+    if len(data) > MAX_AUDIO_BYTES:
+        return None, JSONResponse(
+            {"error": f"语音过长（最大 {MAX_AUDIO_BYTES // (1024 * 1024)} MB），请控制在 60 秒内", "code": "too_large"},
+            status_code=413,
+        )
+    return data, None
+
+
+async def asr(request: Request) -> JSONResponse:
+    """Transcribe a short voice clip locally (faster-whisper) -> plain text for the input box."""
+    body = await _read_json(request)
+    if body is None:
+        return JSONResponse({"error": "请求体必须是 JSON 对象", "code": "bad_request"}, status_code=400)
+    data, err_resp = _decode_audio_base64(body.get("audio_base64"))
+    if err_resp is not None:
+        return err_resp
+    fmt = str(body.get("format") or body.get("filename") or "webm").strip().lower().lstrip(".")
+    fmt = re.sub(r"[^a-z0-9]", "", fmt)
+    if fmt not in ASR_FORMATS:
+        return JSONResponse(
+            {"error": f"不支持的音频格式：{fmt or '未知'}", "code": "bad_request"},
+            status_code=400,
+        )
+    try:
+        text = await asyncio.wait_for(
+            asyncio.to_thread(transcribe_audio_bytes, data, fmt, language=str(body.get("language") or "zh")),
+            timeout=ASR_TIMEOUT_S,
+        )
+    except ASRUnavailable as e:
+        return JSONResponse({"error": str(e), "code": "asr_unavailable"}, status_code=503)
+    except TimeoutError:
+        return JSONResponse(
+            {"error": f"语音识别超时（>{int(ASR_TIMEOUT_S)} 秒），请缩短录音后重试", "code": "timeout"},
+            status_code=504,
+        )
+    except ASRError as e:
+        return JSONResponse({"error": str(e), "code": "asr_failed"}, status_code=502)
+    except Exception:  # noqa: BLE001 - never leak internals; log and degrade
+        log.exception("asr failed")
+        return JSONResponse({"error": "语音识别失败，请改用文字输入", "code": "asr_failed"}, status_code=502)
+    text = str(text or "").strip()
+    if len(text) > MAX_MESSAGE_CHARS:
+        text = text[:MAX_MESSAGE_CHARS]
+    if not text:
+        return JSONResponse(
+            {"error": "没有识别到语音内容，请靠近麦克风再说一次", "code": "no_speech"},
+            status_code=422,
+        )
+    return JSONResponse({"ok": True, "text": text, "chars": len(text), "model": asr_model_name()})
+
+
 async def session_reset(request: Request) -> JSONResponse:
     sid = sanitize_session_id(request.path_params.get("session_id"))
     _engine(request).store.reset(sid)
@@ -468,6 +560,7 @@ def create_app(
         Route("/api/metrics", metrics, methods=["GET"]),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/screenshot", screenshot, methods=["POST"]),
+        Route("/api/asr", asr, methods=["POST"]),
         Route("/api/session/{session_id}", session_reset, methods=["DELETE"]),
     ]
     app = Starlette(routes=routes)

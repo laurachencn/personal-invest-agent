@@ -170,10 +170,10 @@
   <header>
     <div class="kick">UX MOCK · 问一问（Web + 微信小程序）</div>
     <h1>「问一问」对话界面 · 设计稿</h1>
-    <p class="lead">把「问持仓、问换仓、问排名」收进一个聊天框：文字为主，产品截图可附（本机 OCR 后先确认再发送），语音计划中。视觉沿用现有单页与小程序（浅色、#1769E0 主色、圆角卡片、底部状态栏）。示例数据为脱敏合成持仓 + 本地快照。</p>
+    <p class="lead">把「问持仓、问换仓、问排名」收进一个聊天框：文字为主，产品截图可附（本机 OCR 后先确认再发送），语音按住说话（本机转文字后填入输入框）。视觉沿用现有单页与小程序（浅色、#1769E0 主色、圆角卡片、底部状态栏）。示例数据为脱敏合成持仓 + 本地快照。</p>
     <div class="legend">
       <span class="pill ok"><i class="dot"></i>v0.5 已实现</span><span>文字输入 · 产品截图 OCR · 工具 chip · 流式回答 · 失败提示 · 清空会话</span>
-      <span class="pill plan"><i class="dot"></i>P1.1 设计目标</span><span>语音录音消息 → 本地 ASR（一期用系统听写 / 微信语音转文字）</span>
+      <span class="pill ok"><i class="dot"></i>v0.5.5 新增</span><span>按住语音输入 → 本机 faster-whisper 转文字 → 填入输入框；换仓替代候选原生表格（每产品一行 + 年化收益率，无净值）</span>
     </div>
   </header>
 
@@ -211,7 +211,8 @@
           </div>
           <div class="composer">
             <span class="btn-attach">截图</span>
-            <div class="input">问持仓、缺口、换仓、R2/R3 排名…（可附产品截图）</div>
+            <div class="input">问持仓、缺口、换仓、R2/R3 排名…（可附截图或按住语音）</div>
+            <span class="btn-attach" style="color:var(--ok);border-color:#bfe6d3;background:#f0faf5">语音</span>
             <span class="btn-send">发送</span>
           </div>
           <div class="foot"><span>需要本机运行 <code>invest-agent chat-server --data-dir local/live_demo</code>；也可以直接访问 <code>http://127.0.0.1:8787/</code>。</span><span class="link">清空对话</span></div>
@@ -252,10 +253,10 @@
                 </ul>
                 <p><b>同类对比：</b>样本 360 只 · 近 1 年分位 0.0% · 中位数 1.16%</p>
                 <div class="alts">
-                  <p style="margin-bottom:3px"><b>替代候选</b>（同风险 · 同期限档 · 开放申购）</p>
-                  <div class="alt-row"><span class="num">01</span><span><b>兴银理财稳添利月盈86号（9K43086D）</b></span><span class="num">近1年 3.21% · 近3月 1.16%</span></div>
-                  <div class="alt-row"><span class="num">02</span><span><b>兴银理财稳添利月盈86号（9K43086A）</b></span><span class="num">近1年 3.11% · 近3月 1.14%</span></div>
-                  <div class="alt-row"><span class="num">03</span><span><b>兴银理财稳添利月盈86号（9K43086B）</b></span><span class="num">近1年 3.01% · 近3月 1.11%</span></div>
+                  <p style="margin-bottom:3px"><b>替代候选</b>（同风险 · 同期限档 · 开放申购 · 按年化收益率）</p>
+                  <div class="alt-row"><span class="num">01</span><span><b>兴银理财稳添利月盈86号（9K43086D）</b></span><span class="num">年化 3.21%</span></div>
+                  <div class="alt-row"><span class="num">02</span><span><b>兴银理财稳添利月盈86号（9K43086A）</b></span><span class="num">年化 3.11%</span></div>
+                  <div class="alt-row"><span class="num">03</span><span><b>兴银理财稳添利月盈86号（9K43086B）</b></span><span class="num">年化 3.01%</span></div>
                 </div>
                 <div class="disclaimer">以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现，净值型产品可能亏损；费率、开放日与申购状态以发行机构 / 代销渠道最新公告为准。</div>
               </div>
@@ -264,6 +265,7 @@
           <div class="composer">
             <span class="btn-attach">截图</span>
             <div class="input">接着问：那另外两只的费率呢？</div>
+            <span class="btn-attach" style="color:var(--ok);border-color:#bfe6d3;background:#f0faf5">语音</span>
             <span class="btn-send">发送</span>
           </div>
           <div class="foot"><span>已连接 · 127.0.0.1:8787 · 本地模型 llama3.1:8b（CPU 约 30–110 秒 / 轮）</span><span class="link">清空对话</span></div>
@@ -298,18 +300,18 @@
       <div class="rec-note">对应 <code>503 ocr_unavailable</code> / <code>422 no_text</code> / <code>413 too_large</code>。</div>
     </div>
     <div class="state-card">
-      <div class="tag"><span>状态 3 / 语音录制</span><span class="pill plan">P1.1 目标</span></div>
-      <h4>长按说话，松开发送</h4>
+      <div class="tag"><span>状态 3 / 语音输入</span><span class="pill ok">v0.5.5</span></div>
+      <h4>按住说话，松手转文字填输入框</h4>
       <div class="mini-phone-line">
         <span class="btn-attach" style="color:var(--ok);border-color:#bfe6d3;background:#f0faf5">语音</span>
-        <div class="input">松开发送 · 上滑取消</div>
+        <div class="input">松手转文字 · 上滑取消</div>
         <span class="btn-send off">发送</span>
       </div>
       <div class="rec-bar">
         <span class="wave"><i style="height:8px"></i><i style="height:15px"></i><i style="height:20px"></i><i style="height:11px"></i><i style="height:17px"></i><i style="height:9px"></i><i style="height:14px"></i><i style="height:6px"></i></span>
-        <span class="rec-text">「我持有 9K90055W 六十天 要不要换」<br>实时转写中…</span>
+        <span class="rec-text">「我持有 9K90055W 六十天 要不要换」<br>松手后本机转写中…</span>
       </div>
-      <div class="rec-note">一期语音 = 系统听写 / 微信语音转文字落到文字框（同文字路径）；录音消息 + 本地 ASR 为 P1.1。</div>
+      <div class="rec-note">按住麦克风 → 松开上传 POST /api/asr（本机 faster-whisper，不上云）→ 文字填入输入框（可编辑，不自动发送）；快速轻点切免提，60 s 自动结束。</div>
     </div>
   </div>
 
@@ -390,7 +392,7 @@
 
     <!-- Phone 3: voice P1.1 -->
     <div class="phone-wrap" id="mp-voice">
-      <div class="cap"><b>E · 语音输入（P1.1 设计目标）</b>长按录音 → 波形 + 实时转写 → 松开发送 / 上滑取消；转成文字后走同一条对话主干</div>
+      <div class="cap"><b>E · 语音输入（v0.5.5 已实现）</b>按住说话 → 松手本机转写 → 文字填入输入框（可编辑）→ 点发送走同一条对话主干</div>
       <div class="phone">
         <div class="notch"></div>
         <div class="statusbar"><span>9:41</span><span>5G · 100%</span></div>
@@ -406,15 +408,15 @@
             </div>
           </div>
           <div class="mp-voice">
-            <div class="vt"><b>正在听…</b>「我持有九K九零零五五W 六十天 要不要换」</div>
+            <div class="vt"><b>正在聆听…</b>「我持有九K九零零五五W 六十天 要不要换」</div>
             <div class="rec-bar" style="margin-top:5px;padding:5px 7px;background:#fff">
               <span class="wave"><i style="height:7px"></i><i style="height:14px"></i><i style="height:19px"></i><i style="height:10px"></i><i style="height:16px"></i><i style="height:8px"></i><i style="height:13px"></i><i style="height:6px"></i></span>
-              <span class="rec-text" style="font-size:9px">松开发送 · 上滑取消</span>
+              <span class="rec-text" style="font-size:9px">松手转文字 · 上滑取消</span>
             </div>
-            <div class="hintv">一期先用系统听写 / 微信语音转文字；录音上传 + 本地 ASR 为 P1.1。</div>
+            <div class="hintv">松手后本机 faster-whisper 转写（POST /api/asr）；文字填入输入框可编辑，不自动发送。</div>
           </div>
           <div class="mp-input-row">
-            <span class="mp-attach-btn" style="background:#f0faf5;color:#1e9e5a">语音中…</span>
+            <span class="mp-attach-btn" style="background:#f0faf5;color:#1e9e5a">松手转文字</span>
             <div class="mp-input">或直接打字…</div>
             <span class="mp-send off">发送</span>
           </div>
@@ -426,7 +428,7 @@
   <!-- ===================== DECISIONS ===================== -->
   <div class="section-title"><h2>设计决策</h2><span>为什么这样排，而不是加一个「上传」大按钮或聊天机器人头像</span></div>
   <div class="decisions">
-    <div class="decision"><div class="no">01 / 输入三通道</div><h4>文字主路径，截图渐进披露，语音后置</h4><p>文字输入始终可用；截图是输入框左侧的次级按钮，选中后先 OCR、先回显、再发送；语音一期复用系统听写，避免引入云端 ASR。</p></div>
+    <div class="decision"><div class="no">01 / 输入三通道</div><h4>文字主路径，截图渐进披露，语音按住说话</h4><p>文字输入始终可用；截图是输入框左侧的次级按钮，选中后先 OCR、先回显、再发送；语音是输入框右侧的麦克风长按：按住说话 → 松手本机转写（faster-whisper）→ 文字填回输入框可编辑、不自动发送，与元宝等主流 chatbot 的拇指交互一致。</p></div>
     <div class="decision"><div class="no">02 / 截图确认卡</div><h4>先看清识别结果，再决定要不要问</h4><p>识别摘要（代码 / 持有天数 / 金额 / 字数）直接来自 <code>/api/screenshot</code> 的结构化返回；识别错可移除重来，不会把错图直接送进模型。</p></div>
     <div class="decision"><div class="no">03 / 工具证据</div><h4>答案上方显示工具 chip</h4><p>让用户知道这条回答查了哪个只读工具（单品换仓体检 / 查产品 / 安全系数排名），失败 chip 变黄并写「失败」，不隐藏工具调用。</p></div>
     <div class="decision"><div class="no">04 / 回答结构</div><h4>先结论后细节，声明不折叠</h4><p>识别到 → 结论（动作 pill + as_of）→ 理由 → 同类对比 → 替代候选 → 免责声明；排名类问题默认只列前 3 条。</p></div>

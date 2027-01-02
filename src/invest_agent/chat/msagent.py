@@ -109,9 +109,9 @@ def _tool_result_ok(result: Any) -> bool:
     return not (isinstance(data, dict) and "error" in data)
 
 
-# Tool results the engine turns into structured wire events (tables).
+# Tool results the engine turns into structured wire events (tables/lists).
 # Kept small: only whitelisted tools have their full JSON forwarded.
-RESULT_FORWARD_TOOLS = {"compare_holdings"}
+RESULT_FORWARD_TOOLS = {"compare_holdings", "advise_holding", "get_holding_advice"}
 MAX_FORWARD_RESULT_CHARS = 80_000
 
 

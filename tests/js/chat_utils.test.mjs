@@ -243,3 +243,11 @@ test('markdown table events use first-column label and neutral cell colors', () 
   assert.equal(cmp.nameLabel, '产品');
   assert.equal(cmp.groups[0].rows[0].cells[0].cls, 'up');
 });
+
+test('appendVoiceText appends recognized speech without duplicating', () => {
+  assert.equal(chat.appendVoiceText('', '我持有 9K90055W 60 天'), '我持有 9K90055W 60 天');
+  assert.equal(chat.appendVoiceText('  帮我看看  ', '要不要换'), '帮我看看 要不要换');
+  assert.equal(chat.appendVoiceText('帮我看看', '   '), '帮我看看');
+  assert.equal(chat.appendVoiceText('帮我看看 要不要换', '要不要换'), '帮我看看 要不要换');
+  assert.equal(chat.appendVoiceText(null, null), '');
+});

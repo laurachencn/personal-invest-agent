@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.5.5] - 2027-01-02
+
+### Added
+- **换仓替代候选原生表（`table(kind: "advice")`）**：`advise_holding` / `get_holding_advice` 成功结果不再由 7B 用竖线拼行输出，而由 `chat/tables.py:build_advice_table` 原生渲染——**每个替代候选一行**（产品（名称 + 代码）/ 年化收益率 / 期限 / 申购状态）。年化收益率由 `annualized_pct` 计算：优先 `ret_12m`，缺失时取最长可用窗口 `ret_6m / ret_3m / ret_1m` 以 `(1 + r/100)^(12/months) - 1` 复利折算；**绝不使用 `latest_nav`（单位净值）**。脚注写明口径与「不含净值」。`msagent.RESULT_FORWARD_TOOLS` 加入两个换仓工具，`engine.TABLE_BUILDERS` 按工具名路由构表（`compare_holdings→return_compare`、两个换仓工具→`advice`）；无正文时兜底文案为「换仓候选见下方列表（数据来自本地工具，仅作个人研究记录，不构成投资建议）。」
+- **按住语音输入（两端，v0.5.5）**：输入区麦克风按钮**按住说话 → 松手转文字**（上滑取消 · 快速轻点切免提 · 60 s 上限 · 权限被拒引导），音频 base64 上传新端点 `POST /api/asr`（≤8 MB，wav/mp3/m4a/webm/ogg…）→ 本机 `faster-whisper`（ctranslate2 CPU int8，模型 `local/asr_models/whisper-small`，gitignored）转写 → 文本**追加到输入框**（可编辑、不自动发送）。Web 用 `MediaRecorder`，小程序用 `wx.getRecorderManager()`（mp3 16 kHz 单声道）。新增 `chat/asr.py`（`transcribe_audio_bytes` / `_decode_audio_f32` PyAV 自行解码为 16 kHz mono float32 以兼容 `av 19.2`、`ZH_PROMPT` 中文金融先验、`asr_available/asr_model_name`），可选依赖 `[project.optional-dependencies].voice = ["faster-whisper>=1.1"]`。`/api/health` 新增 `features.voice_input`、`features.asr_model`、`limits.voice_max_bytes`；错误码 `too_short`(400) / `no_speech`(422) / `asr_unavailable`(503) / `asr_failed`(502) / `timeout`(504)。实测：`say -v Tingting` 合成中文 wav（178 KB）→「我持有9K90055W已经60天要不要换。」，含模型加载 ≈ 4.4 s。
+- **提示词去竖线 / 去净值**（`agent.yaml` 规则 0 / 2 / 5 / 6 / 7）：全局禁止用 `|` 拼字段、禁止输出单位净值；收益只写年化收益率；替代候选由系统表格展示，正文不逐项罗列；`strip_pipe_tables(strip_rows=True)` 兜底剥掉正文含 `|` 的行。
+- **文档 / 设计图同步守卫 + PR 模板**：`tests/test_repo_hygiene.py:test_docs_and_design_sync_with_current_version` 校验 `pyproject` 与 `__version__` 一致、CHANGELOG 含当前版本、`docs/03-CHAT-AGENT.md` 含当前版本、8 个设计资产存在、`server.py` 所有 `/api/...` 路由与 `features` 标志均出现在文档与 `chat-architecture.svg`、PR 模板列出设计图文件名；新增 `.github/PULL_REQUEST_TEMPLATE.md`（变更内容 / 功能清单 / 文档与设计图同步 checklist / 测试 / 边界与风险）。
+- **ms-agent voice 能力调研（结论写入 `docs/03-CHAT-AGENT.md` 5.7）**：ms-agent 1.7.x 仅提供 TTS 工具 `ms_agent.tools.audio_generator`（`AudioGenerator` / `EdgeTTSGenerator.generate_audio(text)`，需 `edge-tts` 包并访问微软云端，默认 `zh-CN-YunjianNeural`），**没有 ASR / voice agent / 实时语音**；故语音输入自建本机 ASR，不引入云端；后续若要语音播报回答可接入 `AudioGenerator`（需单独开关与明示）。
+- **设计图 / mock 更新到 v0.5.5**：`chat-architecture.svg`（+ `POST /api/asr`、faster-whisper、`advice` 表、10 个 MCP 工具）、`chat-user-flow.svg`（语音路径改为已实现 + 6 类降级卡含语音失败）、`chat-ux-mock.html`（状态 3 / 小程序 E 语音改为已实现、替代候选按年化收益率、决策 01 更新）及全部导出 PNG 重新生成。
+
+### Changed
+- 版本号 0.5.5；`pyproject.toml` 新增可选依赖 `voice = ["faster-whisper>=1.1"]`。
+- `apps/web/template.html`：新增 `.chat-mic-btn` / `.voice-bar`（录音 / 识别中 / 取消 状态条）；`apps/miniprogram/pages/index/*`：输入行新增「语音」按住按钮与 `.voice-bar`，`sendChat` / `clearChat` 在录制或识别中禁用 / 取消；`utils/chat.js` 新增 `appendVoiceText`。
+- 测试：全量 **200 passed**（新增 `tests/test_tables.py` 3 个、`tests/test_chat.py` 8 个、`tests/test_repo_hygiene.py` 1 个、`tests/js/chat_utils.test.mjs` 1 个；`tests/test_miniprogram_chat.py` 断言语音接线）。
+
+### Fixed
+- 换仓回答里替代候选被 7B 拼成一行（`名称 | 挡位 | 期限档 | 1M | 3M | 6M | 12M | 状态 | 管理/销售/赎回费`）且夹带 `latest_nav` → 原生表每个候选一行、只显示年化收益率。
+- `faster-whisper 1.2.1` 内置解码器与 `av 19.2` 不兼容（`open() got an unexpected keyword argument 'metadata_errors'`）→ 改用自写 PyAV 解码（`AudioFifo` + `AudioResampler`）后把 numpy 波形传给 `model.transcribe`。
+- 国内直连 HuggingFace 无法下载 whisper 模型 → 支持本地目录优先加载（`local/asr_models/whisper-{model}`，`INVEST_ASR_MODEL` / `INVEST_ASR_MODEL_DIR` 可换），缺失时才回退 `hf-mirror`。
+
 ## [0.5.4] - 2027-01-02
 
 ### Added

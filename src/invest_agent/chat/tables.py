@@ -158,6 +158,142 @@ def build_compare_table(
     }
 
 
+def annualized_pct(product: dict[str, Any]) -> float | None:
+    """Annualized return (%) for a wealth product, from stage returns only.
+
+    Prefer the near-1-year window (``ret_12m``, already a 1-year figure); when
+    it is missing, compound the longest available window (6 / 3 / 1 month) to
+    a 1-year equivalent. Never uses ``latest_nav`` (unit NAV is not a yield).
+    """
+    if not isinstance(product, dict):
+        return None
+
+    def _num(key: str) -> float | None:
+        value = product.get(key)
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            f = float(value)
+        except (TypeError, ValueError):
+            return None
+        return None if f != f else f
+
+    year = _num("ret_12m")
+    if year is not None:
+        return year
+    for key, months in (("ret_6m", 6), ("ret_3m", 3), ("ret_1m", 1)):
+        r = _num(key)
+        if r is None:
+            continue
+        base = 1.0 + r / 100.0
+        if base <= 0:
+            return None
+        return (base ** (12.0 / months) - 1.0) * 100.0
+    return None
+
+
+ADVICE_COLUMNS: list[dict[str, str]] = [
+    {"key": "annual", "label": "年化收益率"},
+    {"key": "tenor", "label": "期限"},
+    {"key": "status", "label": "申购状态"},
+]
+
+
+def _advice_entries(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalize both ``advise_holding`` (single product) and ``get_holding_advice``
+    (``items[]``) payloads into a list of entries with a ``product`` dict."""
+    items = payload.get("items")
+    if isinstance(items, list) and items:
+        return [it for it in items if isinstance(it, dict)]
+    if isinstance(payload.get("product"), dict):
+        return [payload]
+    return []
+
+
+def build_advice_table(
+    payload: Any,
+    *,
+    table_id: str = "t1",
+    held_days_by_code: dict[str, int] | None = None,
+) -> dict[str, Any] | None:
+    """Build a native ``advice`` table: one row per alternative product.
+
+    The 7B model used to echo the ``alternatives`` arrays as a wall of raw
+    pipe-separated numbers (unit NAV / stage returns mixed together). Here the
+    list is rendered deterministically from the tool JSON: each product on its
+    own row, one 年化收益率 column, no NAV / fee columns.
+    """
+    if not isinstance(payload, dict) or payload.get("error"):
+        return None
+    groups: list[dict[str, Any]] = []
+    for it in _advice_entries(payload):
+        p = it.get("product") if isinstance(it.get("product"), dict) else it
+        p = p if isinstance(p, dict) else {}
+        alts = [a for a in (it.get("alternatives") or []) if isinstance(a, dict)]
+        if not alts:
+            continue
+        rows: list[dict[str, Any]] = []
+        for alt in alts[:5]:
+            name = str(alt.get("short_name") or alt.get("product_name") or "").strip()
+            code = str(alt.get("product_code") or "").strip()
+            rows.append(
+                {
+                    "role": "替代候选",
+                    "name": name or code,
+                    "code": code,
+                    "annual": fmt_pct(annualized_pct(alt)),
+                    "tenor": str(alt.get("tenor_group") or alt.get("term") or "").strip() or "—",
+                    "status": str(alt.get("purchase_status") or "").strip() or "—",
+                    "highlight": False,
+                }
+            )
+        sub_parts: list[str] = []
+        if it.get("action_label"):
+            sub_parts.append(str(it["action_label"]))
+        held_days: int | None = None
+        if held_days_by_code is not None:
+            for key in (p.get("product_code"), p.get("matched_xingyin_code"), it.get("product_code")):
+                k = str(key or "").strip()
+                if k and k in held_days_by_code:
+                    held_days = int(held_days_by_code[k])
+                    break
+        elif it.get("held_days") is not None:
+            try:
+                held_days = int(it["held_days"])
+            except (TypeError, ValueError):
+                held_days = None
+        if held_days is not None:
+            sub_parts.append(f"持有 {held_days} 天")
+        groups.append(
+            {
+                "title": _product_label(p, str(it.get("query") or "")),
+                "subtitle": " · ".join(sub_parts),
+                "rows": rows,
+                "note": str(it.get("missing") or ""),
+                "footnote": "",
+            }
+        )
+    if not groups:
+        return None
+    disclaimer = str(payload.get("disclaimer") or "仅供个人研究记录，不构成投资建议").strip()
+    marker = "仅供个人研究记录"
+    if marker in disclaimer:
+        disclaimer = disclaimer[disclaimer.index(marker):]
+    return {
+        "type": "table",
+        "id": table_id,
+        "kind": "advice",
+        "as_of": str(payload.get("as_of") or ""),
+        "title": "替代候选（同风险同期限 · 按年化收益率）",
+        "columns": [{"key": "name", "label": "产品"}] + ADVICE_COLUMNS,
+        "groups": groups,
+        "footnote": (
+            "年化收益率：优先取近1年区间涨跌幅，缺失时按近6/3/1月区间涨跌幅折算；"
+            f"历史业绩不代表未来，不含净值 · {disclaimer}"
+        ),
+    }
+
+
 def trim_reply_for_table(text: str, *, max_chars: int = TABLE_REPLY_MAX_CHARS) -> str:
     """Keep only a short prose conclusion when a native table is shown.
 

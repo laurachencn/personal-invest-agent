@@ -202,6 +202,16 @@ function normalizeTableEvent(ev) {
   };
 }
 
+// Append recognized voice text to whatever the user already typed (no duplicates).
+function appendVoiceText(existing, incoming) {
+  var cur = String(existing || '').trim();
+  var add = String(incoming || '').trim();
+  if (!add) return cur;
+  if (!cur) return add;
+  if (cur.indexOf(add) >= 0) return cur;
+  return cur + ' ' + add;
+}
+
 function appendAttachments(list, incoming, max) {
   var cap = typeof max === 'number' ? max : MAX_ATTACHMENTS;
   var cur = (list || []).slice();
@@ -264,6 +274,7 @@ module.exports = {
   parseSseBuffer: parseSseBuffer,
   applyChatEvent: applyChatEvent,
   normalizeTableEvent: normalizeTableEvent,
+  appendVoiceText: appendVoiceText,
   appendAttachments: appendAttachments,
   attachmentsSummary: attachmentsSummary,
   buildChatPayload: buildChatPayload,

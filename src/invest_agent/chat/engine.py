@@ -21,6 +21,7 @@ from typing import Any, AsyncIterator, Callable, Protocol
 
 from ..config import data_home
 from .tables import (
+    build_advice_table,
     build_compare_table,
     extract_markdown_tables,
     strip_pipe_tables,
@@ -40,8 +41,15 @@ SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 DEFAULT_ATTACHMENT_QUESTION = "我发了一张产品截图，请识别是什么产品，并结合我的持仓和换仓规则帮我看看。"
 DEFAULT_MULTI_ATTACHMENT_QUESTION = "我发了产品截图，请识别有哪些产品，并对比它们和推荐候选的 1/3/6/12 个月收益。"
 ATTACHMENT_MARKER = "[用户上传了产品截图，以下为本地 OCR 识别文本（可能有识别误差）]"
-TABLE_TOOLS = {"compare_holdings"}
+# Tools whose JSON result is rendered server-side as a native table/list event.
+# The model still receives the tool result, but the wire table is deterministic.
+TABLE_BUILDERS = {
+    "compare_holdings": build_compare_table,
+    "advise_holding": build_advice_table,
+    "get_holding_advice": build_advice_table,
+}
 TABLE_FALLBACK_REPLY = "对比结果见下方表格（数据来自本地工具，仅作个人研究记录，不构成投资建议）。"
+ADVICE_FALLBACK_REPLY = "换仓候选见下方列表（数据来自本地工具，仅作个人研究记录，不构成投资建议）。"
 
 TOOL_LABELS: dict[str, str] = {
     "get_portfolio_overview": "查组合概览",
@@ -438,8 +446,9 @@ class ChatEngine:
                                     entry["ok"] = ok
                                     break
                             yield {"type": "tool", "phase": "done", "name": name, "label": label, "ok": ok}
-                            if ok and name in TABLE_TOOLS and isinstance(raw.get("result"), dict):
-                                tbl = build_compare_table(
+                            builder = TABLE_BUILDERS.get(name)
+                            if ok and builder is not None and isinstance(raw.get("result"), dict):
+                                tbl = builder(
                                     raw["result"],
                                     table_id=f"t{len(tables) + 1}",
                                     held_days_by_code=held_map,
@@ -493,7 +502,8 @@ class ChatEngine:
         if tables:
             reply = trim_reply_for_table(reply)
             if not reply:
-                reply = TABLE_FALLBACK_REPLY
+                has_compare = any(t.get("kind") == "return_compare" for t in tables)
+                reply = TABLE_FALLBACK_REPLY if has_compare else ADVICE_FALLBACK_REPLY
         if not reply:
             yield {"type": "error", "code": "empty", "message": "Agent 没有返回内容，请重试"}
             return

@@ -639,6 +639,27 @@ COMPARE_RESULT = {
 }
 
 
+ADVICE_RESULT = {
+    "as_of": "2026-12-31",
+    "held_days": 60,
+    "action_label": "换仓候选",
+    "product": {"product_code": "9K90055W", "product_name": "稳添利双周盈5号"},
+    "alternatives": [
+        {
+            "short_name": "兴银稳添利月盈86号D",
+            "product_code": "9K43086D",
+            "tenor_group": "8-30天",
+            "purchase_status": "开放申购",
+            "ret_1m": 0.396679,
+            "ret_3m": 1.156924,
+            "ret_6m": 1.655838,
+            "ret_12m": 3.211426,
+        }
+    ],
+    "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令。",
+}
+
+
 def test_validate_attachments_limits():
     assert validate_attachments(None) == []
     assert validate_attachments([]) == []
@@ -950,3 +971,171 @@ def test_chat_stream_with_error_event_keeps_seq():
     assert evs[-1]["type"] == "error" and evs[-1]["seq"] == len(evs)
     job = app.state.turns.get("tErr1")
     assert job is not None and job.done and not app.state.turn_lock.locked()
+
+
+def test_engine_renders_advice_table_and_strips_pipe_dump():
+    events = [
+        {"type": "tool", "phase": "start", "name": "advise_holding", "label": "单品换仓体检"},
+        {"type": "tool", "phase": "done", "name": "advise_holding", "ok": True, "result": ADVICE_RESULT},
+        {
+            "type": "delta",
+            "text": (
+                "结论：换仓候选 · as_of 2026-12-31。\n\n"
+                "理由：同类同期限近1年收益分位 0.0%。\n\n"
+                "替代候选：兴银理财稳添利月盈86号D | R2 | 8-30天 | 0.396679 | 1.156924 | 1.655838 | 3.211426 | 开放申购 | 0.05 | 0.1 | 0.03 | 0.0\n\n"
+                "声明：以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令。"
+            ),
+        },
+    ]
+    eng = make_engine(FakeBackend(events))
+    evs = asyncio.run(_collect(eng, "我持有 9K90055W 已经 60 天，要不要换？", "s-adv", attachments=["产品代码 9K90055W\n持有天数 60 天"]))
+    tbls = [e for e in evs if e["type"] == "table"]
+    assert len(tbls) == 1 and tbls[0]["kind"] == "advice"
+    assert tbls[0]["groups"][0]["rows"][0]["annual"] == "+3.21%"
+    done = evs[-1]
+    assert done["type"] == "done" and len(done["tables"]) == 1
+    assert "|" not in done["reply"] and "0.396679" not in done["reply"] and "净值" not in done["reply"]
+    assert "结论：换仓候选" in done["reply"] and "理由：" in done["reply"]
+    assert "替代候选：兴银理财稳添利月盈86号D" not in done["reply"]
+
+
+def test_engine_advice_table_fallback_reply_and_get_holding_advice():
+    events = [
+        {"type": "tool", "phase": "start", "name": "get_holding_advice", "label": "查持仓换仓建议"},
+        {
+            "type": "tool",
+            "phase": "done",
+            "name": "get_holding_advice",
+            "ok": True,
+            "result": {
+                "as_of": "2026-12-31",
+                "items": [
+                    {
+                        "product_code": "9S65024A",
+                        "product_name": "丰利逸动11个月持有期2A",
+                        "held_days": 45,
+                        "action_label": "锁定期",
+                        "alternatives": [
+                            {"short_name": "稳利恒盈K 12个月B", "product_code": "9K218110",
+                             "purchase_status": "开放申购", "ret_12m": 5.081672}
+                        ],
+                    }
+                ],
+                "disclaimer": "仅供个人研究记录，不构成投资建议。",
+            },
+        },
+        {"type": "delta", "text": "结论：锁定期。\n" + "替代候选：" + "A | B | C | D"},
+    ]
+    evs = asyncio.run(_collect(make_engine(FakeBackend(events)), "我持仓里哪些要换？", "s-ha"))
+    tbl = next(e for e in evs if e["type"] == "table")
+    assert tbl["kind"] == "advice" and "锁定期" in tbl["groups"][0]["subtitle"]
+    done = evs[-1]
+    assert "|" not in done["reply"] and "结论：锁定期" in done["reply"]
+    # reply only a pipe dump -> generic advice fallback text
+    events2 = [events[0], events[1], {"type": "delta", "text": "A | B | C | D"}]
+    done2 = asyncio.run(_collect(make_engine(FakeBackend(events2)), "q", "s-ha2"))[-1]
+    assert done2["type"] == "done" and "见下方列表" in done2["reply"]
+
+
+def test_msagent_forwards_advice_tool_results():
+    from types import SimpleNamespace
+
+    from invest_agent.chat.msagent import _QueueSink
+
+    q = asyncio.Queue()
+    sink = _QueueSink(q)
+    sink.emit(SimpleNamespace(type="tool_call_completed", name="invest---advise_holding",
+                              result=json.dumps(ADVICE_RESULT), error=None))
+    ev = q.get_nowait()
+    assert ev["name"] == "advise_holding" and ev["ok"] is True
+    assert isinstance(ev.get("result"), dict) and ev["result"]["alternatives"]
+
+
+def test_asr_endpoint_transcribes_and_validates(monkeypatch):
+    import base64
+
+    from invest_agent.chat import server as chat_server
+
+    calls = {}
+
+    def fake_transcribe(data, fmt="webm", *, language="zh"):
+        calls.update({"size": len(data), "fmt": fmt, "language": language})
+        return "我持有 9K90055W 已经 60 天，要不要换？"
+
+    monkeypatch.setattr(chat_server, "transcribe_audio_bytes", fake_transcribe)
+    client, _ = _client()
+    audio = b"ID3" + b"\x00" * 400
+    b64 = base64.b64encode(audio).decode()
+    r = client.post("/api/asr", json={"audio_base64": b64, "format": "mp3"})
+    assert r.status_code == 200
+    d = r.json()
+    assert d["ok"] is True and "9K90055W" in d["text"] and d["chars"] == len(d["text"])
+    assert calls == {"size": len(audio), "fmt": "mp3", "language": "zh"}
+    # data-url prefix and whitespace in base64 are tolerated
+    r2 = client.post("/api/asr", json={"audio_base64": "data:audio/webm;base64," + b64, "format": "webm"})
+    assert r2.status_code == 200 and calls["fmt"] == "webm"
+    # validation: missing / non-string / bad base64 / too short / unsupported format
+    for body, code in [
+        ({"audio_base64": ""}, "bad_request"),
+        ({"audio_base64": 123}, "bad_request"),
+        ({"audio_base64": "!!!not-base64!!!"}, "bad_request"),
+        ({"audio_base64": base64.b64encode(b"abc").decode()}, "too_short"),
+        ({"audio_base64": b64, "format": "exe"}, "bad_request"),
+    ]:
+        rr = client.post("/api/asr", json=body)
+        assert rr.status_code == 400, (body, rr.text)
+        assert rr.json()["code"] == code
+
+
+def test_asr_endpoint_error_mapping(monkeypatch):
+    import base64
+
+    from invest_agent.chat import server as chat_server
+
+    b64 = base64.b64encode(b"OggS" + b"\x00" * 400).decode()
+    client, _ = _client()
+
+    monkeypatch.setattr(chat_server, "transcribe_audio_bytes",
+                        lambda *a, **k: (_ for _ in ()).throw(chat_server.ASRUnavailable("未安装")))
+    r = client.post("/api/asr", json={"audio_base64": b64, "format": "ogg"})
+    assert r.status_code == 503 and r.json()["code"] == "asr_unavailable"
+
+    monkeypatch.setattr(chat_server, "transcribe_audio_bytes", lambda *a, **k: "")
+    r = client.post("/api/asr", json={"audio_base64": b64, "format": "ogg"})
+    assert r.status_code == 422 and r.json()["code"] == "no_speech"
+
+    monkeypatch.setattr(chat_server, "transcribe_audio_bytes",
+                        lambda *a, **k: (_ for _ in ()).throw(chat_server.ASRError("decode failed")))
+    r = client.post("/api/asr", json={"audio_base64": b64, "format": "ogg"})
+    assert r.status_code == 502 and r.json()["code"] == "asr_failed"
+
+
+def test_health_reports_voice_feature(monkeypatch):
+    from invest_agent.chat import server as chat_server
+
+    monkeypatch.setattr(chat_server, "asr_available", lambda: True)
+    monkeypatch.setattr(chat_server, "asr_model_name", lambda: "small")
+    client, _ = _client()
+    h = client.get("/api/health").json()
+    assert h["features"]["voice_input"] is True
+    assert h["features"]["asr_model"] == "small"
+    assert h["limits"]["voice_max_bytes"] > 0
+
+
+def test_asr_module_helpers(monkeypatch):
+    from invest_agent.chat import asr as asr_mod
+
+    monkeypatch.setenv("INVEST_ASR_MODEL", "base")
+    assert asr_mod.asr_model_name() == "base"
+    monkeypatch.delenv("INVEST_ASR_MODEL", raising=False)
+    assert asr_mod.asr_model_name() == asr_mod.DEFAULT_MODEL
+    assert asr_mod.transcribe_audio_bytes(b"") == ""
+    assert "mp3" in asr_mod.ALLOWED_FORMATS and "webm" in asr_mod.ALLOWED_FORMATS
+
+
+def test_web_template_wires_voice_input_and_advice_table():
+    from invest_agent.config import repo_root
+
+    tpl = (repo_root() / "apps" / "web" / "template.html").read_text(encoding="utf-8")
+    for needle in ("chatMicBtn", "chatVoiceBar", "/api/asr", "audio_base64", "MediaRecorder", "getUserMedia", "voice_input", "renderChatTable"):
+        assert needle in tpl, needle

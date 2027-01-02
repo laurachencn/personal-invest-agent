@@ -300,10 +300,22 @@
           </view>
         </scroll-view>
       </view>
+      <view wx:if="{{chatRecording || chatAsrBusy}}" class="voice-bar {{voiceCancelArmed ? 'cancel' : ''}}">
+        <view class="voice-row">
+          <view class="voice-dot"></view>
+          <view class="voice-text">{{chatAsrBusy ? '正在识别语音…' : (voiceCancelArmed ? '松开 取消' : (voiceHandsfree ? '免提录音中' : '正在聆听…'))}}</view>
+          <view class="voice-timer" wx:if="{{chatRecording}}">{{voiceElapsedText}}</view>
+          <view class="voice-cancel" wx:if="{{chatRecording && !voiceHandsfree}}" catchtap="cancelVoice">取消</view>
+          <view class="voice-done" wx:if="{{chatRecording && voiceHandsfree}}" catchtap="finishVoiceTap">完成</view>
+          <view class="voice-cancel" wx:if="{{chatRecording && voiceHandsfree}}" catchtap="cancelVoice">取消</view>
+        </view>
+        <view class="voice-hint">{{chatAsrBusy ? '本机 faster-whisper 转文字，音频不上传云端' : (voiceCancelArmed ? '松开手指取消本次录音' : (voiceHandsfree ? '再点一次「语音」或「完成」结束并转文字' : '松开发送 · 上滑取消'))}}</view>
+      </view>
       <view class="chat-input-row">
         <view class="chat-attach-btn {{chatOcrBusy ? 'disabled' : ''}}" bindtap="chooseScreenshot">{{chatOcrBusy ? '识别中' : '截图'}}</view>
-        <input class="chat-input" value="{{chatInput}}" bindinput="onChatInput" placeholder="问持仓、缺口、换仓…（可附多张截图）" confirm-type="send" bindconfirm="sendChat" maxlength="500" disabled="{{chatSending}}" />
-        <view class="chat-send {{chatSending || (!chatInput && !chatAttachments.length) ? 'disabled' : ''}}" bindtap="sendChat">{{chatSending ? '生成中…' : '发送'}}</view>
+        <input class="chat-input" value="{{chatInput}}" bindinput="onChatInput" placeholder="问持仓、缺口、换仓…（可附截图或按住语音）" confirm-type="send" bindconfirm="sendChat" maxlength="500" disabled="{{chatSending}}" />
+        <view class="chat-mic-btn {{chatRecording ? 'recording' : ''}} {{(!chatVoiceReady || chatAsrBusy || chatSending) ? 'disabled' : ''}}" bindtouchstart="startVoice" bindtouchmove="moveVoice" bindtouchend="endVoice" bindtouchcancel="cancelVoice">{{chatRecording && voiceHandsfree ? '完成' : '语音'}}</view>
+        <view class="chat-send {{chatSending || chatRecording || chatAsrBusy || (!chatInput && !chatAttachments.length) ? 'disabled' : ''}}" bindtap="sendChat">{{chatSending ? '生成中…' : '发送'}}</view>
       </view>
       <view class="chat-foot">
         <view class="chat-status">{{chatStatus}}</view>

@@ -135,6 +135,22 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
 .chat-attach-btn{flex:none;appearance:none;background:var(--bg);border:1px solid var(--line);color:var(--ink);font-size:12px;font-family:inherit;padding:0 12px;border-radius:10px;cursor:pointer}
 .chat-attach-btn:hover{border-color:var(--accent);color:var(--accent)}
 .chat-attach-btn[disabled]{opacity:.5;cursor:default}
+.chat-mic-btn{flex:none;width:38px;padding:0;display:flex;align-items:center;justify-content:center;appearance:none;background:var(--bg);border:1px solid var(--line);color:var(--ink);border-radius:10px;cursor:pointer;font-family:inherit;touch-action:none;user-select:none;-webkit-user-select:none}
+.chat-mic-btn:hover{border-color:var(--accent);color:var(--accent)}
+.chat-mic-btn.voice-on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.chat-mic-btn[disabled]{opacity:.45;cursor:default}
+.chat-mic-btn svg{width:18px;height:18px;display:block;pointer-events:none}
+.voice-bar{display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 10px;border:1px solid var(--line);background:var(--card);border-radius:10px;font-size:12px;line-height:1.5}
+.voice-bar[hidden]{display:none}
+.voice-bar.cancel{border-color:#e05252;background:#fff1f0}
+@media (prefers-color-scheme:dark){.voice-bar.cancel{background:#3a1d1d;border-color:#ff7a7a}}
+.voice-dot{flex:none;width:8px;height:8px;border-radius:50%;background:#e05252;animation:voicePulse 1s ease-in-out infinite}
+.voice-bar.cancel .voice-dot{animation:none}
+.voice-text{flex:none;color:var(--ink);font-weight:600}
+.voice-timer{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.voice-hint{flex:1;min-width:0;text-align:right;color:var(--muted);font-size:11px}
+.voice-cancel{flex:none;appearance:none;border:0;background:transparent;color:var(--accent);font-size:11.5px;cursor:pointer;font-family:inherit;padding:2px 4px}
+@keyframes voicePulse{0%{opacity:.35;transform:scale(.75)}50%{opacity:1;transform:scale(1.15)}100%{opacity:.35;transform:scale(.75)}}
 .chat-attach-box{display:flex;gap:8px;align-items:center;margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
 .chat-attach-box[hidden]{display:none}
 .chat-attach-thumb{width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--line);flex:none}
@@ -284,7 +300,7 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
           <h2>问一问 · 本地投研 Agent</h2>
           <button type="button" class="chat-back" id="chatBack">收起</button>
         </div>
-        <div class="hint">先调用本地只读工具再回答；只做个人研究记录，不构成投资建议。可一次选多张产品截图（最多 9 张），本地 7B 模型通常需 15–60 秒（期间服务端每 5 秒发心跳，保持页面在前台即可）。</div>
+        <div class="hint">先调用本地只读工具再回答；只做个人研究记录，不构成投资建议。可一次选多张产品截图（最多 9 张），也可按住麦克风说话（本机转文字）；本地 7B 模型通常需 15–60 秒（期间服务端每 5 秒发心跳，保持页面在前台即可）。</div>
         <div class="chat-status" id="chatStatus"></div>
         <div class="chat-log" id="chatLog">
           <div class="chat-empty" id="chatEmpty">
@@ -299,9 +315,19 @@ footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-al
         <form class="chat-form" id="chatForm">
           <button type="button" class="chat-attach-btn" id="chatAttachBtn" title="上传产品截图（可多选，本地 OCR，仅 macOS 可用）">截图</button>
           <input type="file" id="chatFile" accept="image/png,image/jpeg,image/bmp,image/tiff,image/heic" multiple hidden />
-          <input id="chatInput" maxlength="500" autocomplete="off" placeholder="问持仓、缺口、换仓、R2/R3 排名…（可附多张截图）" />
+          <input id="chatInput" maxlength="500" autocomplete="off" placeholder="问持仓、缺口、换仓、R2/R3 排名…（可附多张截图，或按住麦克风说话）" />
+          <button type="button" class="chat-mic-btn" id="chatMicBtn" title="按住说话，松开发送（快速轻点可免提；上滑取消）" aria-label="按住说话">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/><path d="M8 21h8"/></svg>
+          </button>
           <button type="submit" id="chatSend">发送</button>
         </form>
+        <div class="voice-bar" id="chatVoiceBar" hidden>
+          <span class="voice-dot"></span>
+          <span class="voice-text" id="chatVoiceText">正在聆听…</span>
+          <span class="voice-timer" id="chatVoiceTimer">00:00</span>
+          <span class="voice-hint" id="chatVoiceHint">松开发送 · 上滑取消</span>
+          <button type="button" class="voice-cancel" id="chatVoiceCancel">取消</button>
+        </div>
         <div class="chat-foot">
           <span class="hint" style="margin:0">需要本机运行 <code>invest-agent chat-server --data-dir local/live_demo</code>；也可以直接访问 <code>http://127.0.0.1:8787/</code> 打开本页。</span>
           <span style="display:flex;gap:12px;flex:none;align-items:center">
@@ -878,7 +904,7 @@ function pctClass(text){
 function renderChatTable(ev){
   const card = el('div', 'cmp-card');
   card.appendChild(el('div', 'cmp-title', ev.title || '阶段收益对比'));
-  if (ev.as_of) card.appendChild(el('div', 'cmp-asof', '数据日期 ' + ev.as_of + ' · 仅对比本次提供的产品'));
+  if (ev.as_of) card.appendChild(el('div', 'cmp-asof', '数据日期 ' + ev.as_of + (ev.kind === 'advice' ? ' · 按个人规则筛选，非买卖指令' : ' · 仅对比本次提供的产品')));
   const allCols = ev.columns || [];
   const nameCol = allCols.filter(function(c){ return c.key === 'name'; })[0];
   const nameLabel = ev.nameLabel || (nameCol && nameCol.label) || '产品';
@@ -1104,6 +1130,231 @@ async function askChat(text){
     chatScroll();
   }
 }
+// ---------- 语音输入（按住说话 / 轻点免提；本机 faster-whisper 转文字） ----------
+let chatVoiceState = null;
+let chatAsrBusy = false;
+let chatVoiceReady = true;
+function chatVoiceFormatFromMime(mime){
+  const m = String(mime || '').toLowerCase();
+  if (m.indexOf('webm') >= 0) return 'webm';
+  if (m.indexOf('mp4') >= 0 || m.indexOf('m4a') >= 0 || m.indexOf('aac') >= 0) return 'mp4';
+  if (m.indexOf('ogg') >= 0) return 'ogg';
+  if (m.indexOf('wav') >= 0) return 'wav';
+  if (m.indexOf('mpeg') >= 0 || m.indexOf('mp3') >= 0) return 'mp3';
+  return 'webm';
+}
+function chatVoicePickMime(){
+  if (typeof MediaRecorder === 'undefined') return '';
+  const prefs = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/mpeg'];
+  for (let i = 0; i < prefs.length; i++) {
+    try { if (MediaRecorder.isTypeSupported(prefs[i])) return prefs[i]; } catch (e) {}
+  }
+  return '';
+}
+function chatVoiceUI(show, text, hint, cancelArmed){
+  const bar = document.getElementById('chatVoiceBar');
+  const mic = document.getElementById('chatMicBtn');
+  if (bar) {
+    bar.hidden = !show;
+    if (show) {
+      bar.classList.toggle('cancel', !!cancelArmed);
+      const tx = document.getElementById('chatVoiceText'); if (tx) tx.textContent = text || '正在聆听…';
+      const hs = document.getElementById('chatVoiceHint'); if (hs) hs.textContent = hint || '';
+    }
+  }
+  if (mic) mic.classList.toggle('voice-on', !!show);
+}
+function chatVoiceTick(){
+  const st = chatVoiceState; if (!st) return;
+  const sec = Math.min(60, Math.floor((Date.now() - st.startedAt) / 1000));
+  const tm = document.getElementById('chatVoiceTimer');
+  if (tm) tm.textContent = '00:' + String(sec).padStart(2, '0');
+  if (sec >= 60 && st.state === 'recording') chatVoiceStop();
+}
+function chatVoiceCleanup(st){
+  if (!st) return;
+  if (st.timer) clearInterval(st.timer);
+  st.timer = null;
+  try { if (st.stream) st.stream.getTracks().forEach(function(t){ t.stop(); }); } catch (e) {}
+}
+function chatVoiceSetHandsfree(){
+  const st = chatVoiceState; if (!st) return;
+  st.mode = 'handsfree';
+  chatVoiceUI(true, '正在聆听…', '再次点击麦克风结束 · 取消', false);
+}
+function chatVoiceSetCancelArmed(armed){
+  const st = chatVoiceState; if (!st) return;
+  st.armed = !!armed;
+  chatVoiceUI(true, armed ? '松开取消' : '正在聆听…', armed ? '松开即取消本次录音' : (st.mode === 'handsfree' ? '再次点击麦克风结束 · 取消' : '松开发送 · 上滑取消'), armed);
+}
+async function chatVoiceStart(mode){
+  if (chatVoiceState || chatAsrBusy || chatBusy) return;
+  const status = document.getElementById('chatStatus');
+  if (chatVoiceReady === false) {
+    if (status) status.textContent = '当前服务未启用本机语音识别：请执行 uv pip install faster-whisper 后重启 chat-server（或改用文字输入）';
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (status) status.textContent = '当前浏览器不支持录音（需要麦克风权限 + MediaRecorder），请改用文字输入';
+    return;
+  }
+  const st = { mode: mode || 'hold', state: 'starting', stream: null, rec: null, chunks: [], mime: chatVoicePickMime(), format: 'webm', timer: null, startedAt: Date.now(), cancelled: false, pendingStop: false, armed: false };
+  chatVoiceState = st;
+  chatVoiceUI(true, '正在聆听…', st.mode === 'handsfree' ? '再次点击麦克风结束 · 取消' : '松开发送 · 上滑取消', false);
+  try {
+    st.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (e) {
+    if (chatVoiceState === st) chatVoiceState = null;
+    chatVoiceCleanup(st); chatVoiceUI(false);
+    if (status) status.textContent = '无法使用麦克风（' + ((e && (e.name || e.message)) || '权限被拒绝') + '）：请在浏览器允许麦克风权限后重试，或改用文字输入';
+    return;
+  }
+  if (st.cancelled) { chatVoiceCleanup(st); if (chatVoiceState === st) chatVoiceState = null; chatVoiceUI(false); return; }
+  let rec;
+  try { rec = st.mime ? new MediaRecorder(st.stream, { mimeType: st.mime }) : new MediaRecorder(st.stream); }
+  catch (e) {
+    chatVoiceCleanup(st);
+    if (chatVoiceState === st) chatVoiceState = null;
+    chatVoiceUI(false);
+    if (status) status.textContent = '录音初始化失败：' + ((e && e.message) || e) + '，请改用文字输入';
+    return;
+  }
+  st.rec = rec;
+  st.format = chatVoiceFormatFromMime(rec.mimeType || st.mime);
+  rec.ondataavailable = function(ev){ if (ev.data && ev.data.size) st.chunks.push(ev.data); };
+  rec.onerror = function(){ chatVoiceCancel(); if (status) status.textContent = '录音出错，请重试或改用文字输入'; };
+  rec.onstop = function(){
+    const blob = new Blob(st.chunks, { type: rec.mimeType || st.mime || 'audio/webm' });
+    chatVoiceCleanup(st);
+    if (st.cancelled || !blob || !blob.size) {
+      if (chatVoiceState === st) chatVoiceState = null;
+      chatVoiceUI(false);
+      return;
+    }
+    chatVoiceUpload(st, blob);
+  };
+  try { rec.start(200); }
+  catch (e) {
+    chatVoiceCleanup(st); chatVoiceState = null; chatVoiceUI(false);
+    if (status) status.textContent = '无法开始录音：' + ((e && e.message) || e) + '，请改用文字输入';
+    return;
+  }
+  st.state = 'recording';
+  chatVoiceTick();
+  st.timer = setInterval(chatVoiceTick, 250);
+  if (st.pendingStop) chatVoiceStop();
+}
+function chatVoiceStop(){
+  const st = chatVoiceState; if (!st || st.stopping) return;
+  if (st.state === 'starting') { st.pendingStop = true; return; }
+  st.stopping = true;
+  if (st.timer) clearInterval(st.timer);
+  st.timer = null;
+  try { if (st.rec && st.rec.state !== 'inactive') st.rec.stop(); } catch (e) {}
+  chatVoiceUI(true, '正在识别语音…', '本机转文字，音频不上传云端', false);
+  const status = document.getElementById('chatStatus'); if (status) status.textContent = '正在识别语音（本机 faster-whisper）…';
+}
+function chatVoiceCancel(){
+  const st = chatVoiceState; if (!st) return;
+  st.cancelled = true;
+  if (st.state === 'starting') { chatVoiceState = null; chatVoiceUI(false); return; }
+  if (st.timer) clearInterval(st.timer);
+  st.timer = null;
+  try { if (st.rec && st.rec.state !== 'inactive') st.rec.stop(); } catch (e) {}
+  chatVoiceState = null; chatVoiceCleanup(st); chatVoiceUI(false);
+  const status = document.getElementById('chatStatus'); if (status) status.textContent = '已取消语音输入';
+}
+function chatVoiceUpload(st, blob){
+  chatVoiceState = null;
+  chatVoiceUI(false);
+  const status = document.getElementById('chatStatus');
+  const mic = document.getElementById('chatMicBtn');
+  chatAsrBusy = true;
+  if (mic) mic.disabled = true;
+  const reader = new FileReader();
+  reader.onload = async function(){
+    try {
+      const dataUrl = String(reader.result || '');
+      const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      if (status) status.textContent = '正在识别语音（本机 faster-whisper）…';
+      const resp = await fetch(chatUrl('/api/asr'), {
+        method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({ audio_base64: b64, format: st.format })
+      });
+      const d = await resp.json().catch(function(){ return {}; });
+      if (!resp.ok || !d.ok) {
+        if (status) status.textContent = '语音识别失败：' + (d.error || ('服务返回 ' + resp.status)) + '（可改用文字输入）';
+        return;
+      }
+      const input = document.getElementById('chatInput');
+      const text = String(d.text || '').trim();
+      if (input && text) {
+        const cur = input.value.trim();
+        input.value = cur && cur.indexOf(text) < 0 ? (cur + ' ' + text) : (cur || text);
+        input.focus();
+      }
+      if (status) status.textContent = '已转为文字，可编辑后点「发送」';
+    } catch (e) {
+      if (status) status.textContent = '语音识别请求失败：' + ((e && e.message) || e) + '（可改用文字输入）';
+    } finally {
+      chatAsrBusy = false;
+      if (mic) mic.disabled = false;
+    }
+  };
+  reader.onerror = function(){
+    chatAsrBusy = false; if (mic) mic.disabled = false;
+    if (status) status.textContent = '读取录音失败，请重试';
+  };
+  reader.readAsDataURL(blob);
+}
+(function initChatVoice(){
+  const mic = document.getElementById('chatMicBtn');
+  if (!mic) return;
+  const barCancel = document.getElementById('chatVoiceCancel');
+  if (barCancel) barCancel.addEventListener('click', function(e){ e.stopPropagation(); chatVoiceCancel(); });
+  fetch(chatUrl('/api/health')).then(function(r){ return r.json(); }).then(function(h){
+    const ok = !!(h && h.features && h.features.voice_input);
+    chatVoiceReady = ok;
+    if (!ok) {
+      mic.disabled = true;
+      mic.title = '本机语音识别未安装：uv pip install faster-whisper 后重启 chat-server';
+    }
+  }).catch(function(){});
+  let press = null;
+  mic.addEventListener('pointerdown', function(e){
+    if (mic.disabled || chatAsrBusy || chatBusy) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    try { mic.setPointerCapture(e.pointerId); } catch (err) {}
+    if (chatVoiceState) { press = { id: e.pointerId, y: e.clientY, t: Date.now(), armed: false, toggleStop: true }; return; }
+    press = { id: e.pointerId, y: e.clientY, t: Date.now(), armed: false, toggleStop: false };
+    chatVoiceStart('hold');
+  });
+  mic.addEventListener('pointermove', function(e){
+    if (!press || e.pointerId !== press.id || press.toggleStop) return;
+    const armed = (press.y - e.clientY) > 56;
+    if (armed !== press.armed) { press.armed = armed; chatVoiceSetCancelArmed(armed); }
+  });
+  const endPress = function(e, cancelled){
+    if (!press || (e && e.pointerId !== undefined && e.pointerId !== press.id)) return;
+    const p = press; press = null;
+    if (!chatVoiceState) return;
+    if (cancelled || p.armed) { chatVoiceCancel(); return; }
+    if (p.toggleStop) { chatVoiceStop(); return; }
+    if (Date.now() - p.t < 420) { chatVoiceSetHandsfree(); return; }
+    chatVoiceStop();
+  };
+  mic.addEventListener('pointerup', function(e){ endPress(e, false); });
+  mic.addEventListener('pointercancel', function(e){ endPress(e, true); });
+  mic.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  mic.addEventListener('keydown', function(e){
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (chatAsrBusy || chatBusy) return;
+    if (chatVoiceState) chatVoiceStop(); else chatVoiceStart('handsfree');
+  });
+})();
+
 (function initChat(){
   const form = document.getElementById('chatForm');
   if (!form) return;

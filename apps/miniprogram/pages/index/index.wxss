@@ -148,6 +148,20 @@
 .chat-input { flex: 1; height: 76rpx; font-size: 25rpx; background: #F4F6FB; border: 1rpx solid #E6E9EF; border-radius: 20rpx; padding: 0 20rpx; margin-right: 12rpx; }
 .chat-send { flex: none; height: 76rpx; line-height: 76rpx; padding: 0 28rpx; font-size: 25rpx; font-weight: 600; color: #FFFFFF; background: #1769E0; border-radius: 20rpx; }
 .chat-send.disabled { background: #C9D6EE; }
+.chat-mic-btn { flex: none; height: 76rpx; line-height: 76rpx; padding: 0 18rpx; margin-right: 12rpx; font-size: 24rpx; color: #1769E0; background: #FFFFFF; border: 1rpx solid #B9D3FA; border-radius: 20rpx; }
+.chat-mic-btn.recording { background: #E8F0FD; border-color: #1769E0; font-weight: 600; }
+.chat-mic-btn.disabled { opacity: .45; }
+.voice-bar { margin-top: 12rpx; padding: 14rpx 16rpx; border: 1rpx solid #E6E9EF; border-radius: 18rpx; background: #F7F9FD; }
+.voice-bar.cancel { border-color: #E05252; background: #FFF1F0; }
+.voice-row { display: flex; align-items: center; }
+.voice-dot { flex: none; width: 14rpx; height: 14rpx; border-radius: 50%; background: #E05252; margin-right: 10rpx; }
+.voice-bar.cancel .voice-dot { background: #9A6700; }
+.voice-text { flex: 1; font-size: 23rpx; color: #1F2937; font-weight: 600; }
+.voice-timer { flex: none; font-size: 22rpx; color: #8A9099; margin-right: 8rpx; font-variant-numeric: tabular-nums; }
+.voice-cancel, .voice-done { flex: none; font-size: 22rpx; padding: 4rpx 18rpx; border-radius: 999rpx; margin-left: 8rpx; }
+.voice-cancel { color: #6B7280; background: #FFFFFF; border: 1rpx solid #E6E9EF; }
+.voice-done { color: #FFFFFF; background: #1769E0; }
+.voice-hint { margin-top: 6rpx; font-size: 20rpx; color: #8A9099; text-align: center; }
 .chat-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10rpx; }
 .chat-status { flex: 1; font-size: 21rpx; color: #8A9099; line-height: 1.5; padding-right: 12rpx; }
 .chat-clear { flex: none; font-size: 22rpx; color: #1769E0; padding: 6rpx 10rpx; }

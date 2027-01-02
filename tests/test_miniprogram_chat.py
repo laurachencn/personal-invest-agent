@@ -61,8 +61,19 @@ def test_miniprogram_chat_tab_wiring():
     assert "newTurnId" in utils_js and "isRetryText" in utils_js
     assert "msg-retry" in wxml
 
+    # voice input wiring: hold-to-talk / slide-up cancel / local ASR endpoint
+    assert 'bindtouchstart="startVoice"' in wxml and 'bindtouchmove="moveVoice"' in wxml
+    assert 'bindtouchend="endVoice"' in wxml and 'bindtouchcancel="cancelVoice"' in wxml
+    assert 'catchtap="finishVoiceTap"' in wxml
+    for h in ("startVoice", "moveVoice", "endVoice", "cancelVoice", "finishVoiceTap", "uploadVoice", "checkChatFeatures", "initVoiceRecorder"):
+        assert re.search(rf"^\s+{h}\(", js, re.M), f"index.js missing method {h}"
+    assert "getRecorderManager" in js and "/api/asr" in js and "audio_base64" in js
+    assert "appendVoiceText" in js and "appendVoiceText" in utils_js
+    assert "chatRecording" in wxml and "chatAsrBusy" in wxml and "chatVoiceReady" in wxml
+    assert "voiceHandsfree" in wxml and "voiceCancelArmed" in wxml and "voice-bar" in wxml
+
     # CSS for the new elements exists
-    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach", ".chat-fab", ".cmp-card", ".attach-strip", ".msg-retry"):
+    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach", ".chat-fab", ".cmp-card", ".attach-strip", ".msg-retry", ".chat-mic-btn", ".voice-bar", ".voice-dot", ".voice-hint"):
         assert cls in wxss
 
     # repo copy keeps the local default URL only (no real device IP / no secrets)
