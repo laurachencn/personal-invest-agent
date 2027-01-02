@@ -20,17 +20,36 @@ import uuid
 from typing import Any, AsyncIterator, Callable, Protocol
 
 from ..config import data_home
+from .tables import (
+    build_advice_table,
+    build_compare_table,
+    extract_markdown_tables,
+    strip_pipe_tables,
+    trim_reply_for_table,
+)
 
 log = logging.getLogger(__name__)
 
 MAX_MESSAGE_CHARS = 500
 MAX_ATTACHMENT_CHARS = 1500
+MAX_ATTACHMENTS = 9
+MAX_TOTAL_ATTACHMENT_CHARS = 9000
 MAX_HISTORY_TURNS = 6
 MAX_SESSIONS = 64
 DEFAULT_TIMEOUT_S = 150.0
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 DEFAULT_ATTACHMENT_QUESTION = "我发了一张产品截图，请识别是什么产品，并结合我的持仓和换仓规则帮我看看。"
+DEFAULT_MULTI_ATTACHMENT_QUESTION = "我发了产品截图，请识别有哪些产品，并对比它们和推荐候选的 1/3/6/12 个月收益。"
 ATTACHMENT_MARKER = "[用户上传了产品截图，以下为本地 OCR 识别文本（可能有识别误差）]"
+# Tools whose JSON result is rendered server-side as a native table/list event.
+# The model still receives the tool result, but the wire table is deterministic.
+TABLE_BUILDERS = {
+    "compare_holdings": build_compare_table,
+    "advise_holding": build_advice_table,
+    "get_holding_advice": build_advice_table,
+}
+TABLE_FALLBACK_REPLY = "对比结果见下方表格（数据来自本地工具，仅作个人研究记录，不构成投资建议）。"
+ADVICE_FALLBACK_REPLY = "换仓候选见下方列表（数据来自本地工具，仅作个人研究记录，不构成投资建议）。"
 
 TOOL_LABELS: dict[str, str] = {
     "get_portfolio_overview": "查组合概览",
@@ -40,6 +59,7 @@ TOOL_LABELS: dict[str, str] = {
     "lookup_product": "查产品",
     "get_lookthrough": "查重仓股穿透",
     "advise_holding": "单品换仓体检",
+    "compare_holdings": "对比阶段收益",
     "get_holding_advice": "查持仓换仓建议",
     "get_wealth_ranking": "查四渠道安全系数排名",
 }
@@ -75,30 +95,125 @@ def validate_attachment(text: Any, *, max_chars: int = MAX_ATTACHMENT_CHARS) -> 
     return t
 
 
-def _ocr_hints(att: str) -> str:
-    """Extract code / held days / amount from OCR text so small models need not guess."""
-    from ..core.resolver import parse_intake
+def validate_attachments(
+    value: Any,
+    *,
+    max_count: int = MAX_ATTACHMENTS,
+    max_chars: int = MAX_ATTACHMENT_CHARS,
+    max_total: int = MAX_TOTAL_ATTACHMENT_CHARS,
+) -> list[str]:
+    """Validate the optional list of OCR texts (one per screenshot); ``[]`` when absent."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ChatInputError("附件列表格式不正确")
+    if len(value) > max_count:
+        raise ChatInputError(f"最多上传 {max_count} 张截图")
+    out: list[str] = []
+    for item in value:
+        text = item.get("text") if isinstance(item, dict) else item
+        if isinstance(item, dict) and "text" not in item:
+            raise ChatInputError("附件文本格式不正确")
+        t = validate_attachment(text, max_chars=max_chars)
+        if t:
+            out.append(t)
+    if sum(len(t) for t in out) > max_total:
+        raise ChatInputError(f"截图识别文本合计过长（最多 {max_total} 字），请减少截图数量")
+    return out
 
-    h = parse_intake(att)
-    parts = []
-    if h.get("code_hint"):
-        parts.append(f"product_code={h['code_hint']}")
-    if h.get("held_days") is not None:
-        parts.append(f"held_days={h['held_days']}")
-    if h.get("amount_cny") is not None:
-        parts.append(f"amount_cny={h['amount_cny']}")
+
+def _ocr_hints(attachments: list[str]) -> str:
+    """Extract code(s) / held days / amount from OCR texts so small models need not guess."""
+    from ..core.resolver import extract_products, parse_intake
+
+    texts = [t for t in (attachments or []) if str(t or "").strip()]
+    if not texts:
+        return ""
+    parsed = [parse_intake(t) for t in texts]
+    parts: list[str] = []
+    if len(texts) == 1:
+        h = parsed[0]
+        if h.get("code_hint"):
+            parts.append(f"product_code={h['code_hint']}")
+        if h.get("held_days") is not None:
+            parts.append(f"held_days={h['held_days']}")
+        if h.get("amount_cny") is not None:
+            parts.append(f"amount_cny={h['amount_cny']}")
+        return "；".join(parts)
+
+    codes: list[str] = []
+    for h in parsed:
+        c = h.get("code_hint")
+        if c and c not in codes:
+            codes.append(c)
+    for p in extract_products(texts):
+        c = p.get("code")
+        if c and c not in codes:
+            codes.append(c)
+    if codes:
+        parts.append("product_codes=" + ",".join(codes[:8]))
+    # Multi-screenshot: only emit a global held_days / amount_cny when EVERY
+    # screenshot carries the same value. Otherwise a per-image value (e.g. 60
+    # days on image 1 only) would be wrongly applied to all products.
+    for key in ("held_days", "amount_cny"):
+        vals = [h.get(key) for h in parsed]
+        if vals and all(v is not None for v in vals) and len(set(vals)) == 1:
+            parts.append(f"{key}={vals[0]}")
+    parts.append(f"attachment_count={len(texts)}")
     return "；".join(parts)
 
 
-def compose_user_message(message: str, attachment_text: str = "") -> str:
-    """Combine typed question + OCR block + parsed hints for the backend."""
+def _attachment_held_days(attachments: list[str] | None) -> dict[str, int] | None:
+    """Map OCR product code -> held days from each screenshot (server-side guard).
+
+    Returns ``None`` when there are no attachments; otherwise a dict (possibly
+    empty). Table rendering uses this instead of a model-supplied global
+    ``held_days`` so "图中持有 N 天" only appears on the product whose own
+    screenshot stated it.
+    """
+    texts = [str(t).strip() for t in (attachments or []) if str(t or "").strip()]
+    if not texts:
+        return None
+    from ..core.resolver import extract_products, parse_intake
+
+    out: dict[str, int] = {}
+    for t in texts:
+        h = parse_intake(t)
+        days = h.get("held_days")
+        if days is None:
+            continue
+        code = h.get("code_hint") or ""
+        if not code:
+            found = extract_products([t])
+            code = str(found[0].get("code") or "") if found else ""
+        if code:
+            out[str(code)] = int(days)
+    return out
+
+
+def compose_user_message(
+    message: str,
+    attachment_text: str = "",
+    attachments: list[str] | None = None,
+) -> str:
+    """Combine typed question + OCR block(s) + parsed hints for the backend."""
     msg = (message or "").strip()
-    att = (attachment_text or "").strip()
-    if not att:
+    texts = [str(t).strip() for t in (attachments or []) if str(t or "").strip()]
+    if not texts and (attachment_text or "").strip():
+        texts = [attachment_text.strip()]
+    if not texts:
         return msg
-    question = msg or DEFAULT_ATTACHMENT_QUESTION
-    out = f"{question}\n\n{ATTACHMENT_MARKER}\n{att}"
-    hints = _ocr_hints(att)
+    if len(texts) == 1:
+        out = f"{msg or DEFAULT_ATTACHMENT_QUESTION}\n\n{ATTACHMENT_MARKER}\n{texts[0]}"
+        hints = _ocr_hints(texts)
+        if hints:
+            out += f"\n[OCR 结构化字段] {hints}"
+        return out
+    blocks = []
+    for i, t in enumerate(texts, 1):
+        blocks.append(f"[图 {i}/{len(texts)}]\n{t}")
+    out = f"{msg or DEFAULT_MULTI_ATTACHMENT_QUESTION}\n\n{ATTACHMENT_MARKER}（共 {len(texts)} 张）\n" + "\n\n".join(blocks)
+    hints = _ocr_hints(texts)
     if hints:
         out += f"\n[OCR 结构化字段] {hints}"
     return out
@@ -118,6 +233,56 @@ def friendly_tool_name(raw: str) -> str:
         if sep in name:
             name = name.split(sep)[-1]
     return name.strip()
+
+
+_KNOWN_TOOL_NAMES = frozenset(TOOL_LABELS)
+# Bare pseudo call left in the text channel, e.g.
+# ``invest---screen_products(bucket="R2", limit=10)`` or ``screen_products(...)``.
+_PSEUDO_CALL_RE = re.compile(
+    r"^(?:[A-Za-z0-9_]+-{2,})?([a-z][a-z0-9_]*)\s*\((?:[^()]|\([^()]*\))*\)\s*[;.;]?$",
+    re.S,
+)
+
+
+def looks_like_tool_call_only(text: str) -> bool:
+    """True when the whole reply is a bare tool call instead of an answer.
+
+    Two shapes seen with llama3.1:8b:
+
+    * JSON written into the content channel, e.g.
+      ``{"name": "get_gaps", "parameters": {}}`` (reproduced with a bare
+      "重试"). Prior to v0.5.6 this only happened on short prompts.
+    * Plain-text pseudo call like ``invest---screen_products(bucket="R2",
+      limit=10)`` — seen when Ollama silently truncated the prompt for an
+      over-long context (10 tool schemas + 3 screenshot OCRs > 4096 tokens),
+      so the model lost its tool-calling template and wrote the call as prose.
+
+    Neither is an answer: treat it as a retryable ``bad_reply`` error so it
+    never reaches session history as an assistant turn.
+    """
+    s = str(text or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[A-Za-z0-9_-]*\s*|\s*```$", "", s).strip()
+    if not s:
+        return False
+    m = _PSEUDO_CALL_RE.match(s)
+    if m and m.group(1) in _KNOWN_TOOL_NAMES:
+        return True
+    if s[0] not in "{[":
+        return False
+    try:
+        data = json.loads(s)
+    except Exception:  # noqa: BLE001
+        return False
+    items = data if isinstance(data, list) else [data]
+    if not items:
+        return False
+    for item in items:
+        if not isinstance(item, dict):
+            return False
+        if "name" not in item or not any(k in item for k in ("parameters", "arguments")):
+            return False
+    return True
 
 
 class ChatBackend(Protocol):
@@ -250,18 +415,27 @@ class ChatEngine:
 
     # -- turn ---------------------------------------------------------------
     async def turn(
-        self, message: str, session_id: str, attachment_text: str = ""
+        self,
+        message: str,
+        session_id: str,
+        attachment_text: str = "",
+        attachments: list[str] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield wire events for one user turn.
 
-        ``message`` may be empty when ``attachment_text`` (OCR of a product
-        screenshot) is present; the two are composed into one user message.
+        ``message`` may be empty when ``attachment_text`` / ``attachments`` (OCR
+        of product screenshot(s)) is present; they are composed into one user
+        message. When the backend finishes ``compare_holdings`` the engine emits
+        a deterministic ``table`` event (clients render it natively) and strips
+        duplicate pipe-table lines from the reply.
         """
-        user_text = compose_user_message(message, attachment_text)
+        user_text = compose_user_message(message, attachment_text, attachments)
         if not user_text:
             raise ChatInputError("消息不能为空")
         history = self.store.history(session_id)
+        held_map = _attachment_held_days(attachments)
         tool_entries: list[dict[str, Any]] = []
+        tables: list[dict[str, Any]] = []
         chunks: list[str] = []
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         err: dict[str, str] | None = None
@@ -293,6 +467,16 @@ class ChatEngine:
                                     entry["ok"] = ok
                                     break
                             yield {"type": "tool", "phase": "done", "name": name, "label": label, "ok": ok}
+                            builder = TABLE_BUILDERS.get(name)
+                            if ok and builder is not None and isinstance(raw.get("result"), dict):
+                                tbl = builder(
+                                    raw["result"],
+                                    table_id=f"t{len(tables) + 1}",
+                                    held_days_by_code=held_map,
+                                )
+                                if tbl:
+                                    tables.append(tbl)
+                                    yield tbl
                     elif kind == "delta":
                         text = raw.get("text") or ""
                         if text:
@@ -319,6 +503,28 @@ class ChatEngine:
             return
 
         reply = "".join(chunks).strip()
+        if looks_like_tool_call_only(reply):
+            yield {
+                "type": "error",
+                "code": "bad_reply",
+                "message": "模型这一轮只输出了工具调用、没有给出答案（问题太短或缺少上下文时会出现），请把问题问具体一些后重试",
+            }
+            return
+        if tables:
+            # a tool already produced a native table: drop duplicate pipe rows
+            reply = strip_pipe_tables(reply, strip_rows=True)
+        else:
+            # no tool table: convert any pipe table in the prose into a native
+            # table event instead of letting raw "| --- |" render as text
+            reply, md_tables = extract_markdown_tables(reply, start_id=1)
+            for md in md_tables:
+                tables.append(md)
+                yield md
+        if tables:
+            reply = trim_reply_for_table(reply)
+            if not reply:
+                has_compare = any(t.get("kind") == "return_compare" for t in tables)
+                reply = TABLE_FALLBACK_REPLY if has_compare else ADVICE_FALLBACK_REPLY
         if not reply:
             yield {"type": "error", "code": "empty", "message": "Agent 没有返回内容，请重试"}
             return
@@ -329,6 +535,7 @@ class ChatEngine:
             "session_id": session_id,
             "reply": reply,
             "tools": tool_entries,
+            "tables": tables,
             "meta": self.meta(),
             "usage": usage,
         }

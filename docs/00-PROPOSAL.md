@@ -1,6 +1,6 @@
 # 个人投资 Agent · Proposal v3（决策已锁定 · P0 已合并，P1「问一问」demo 待 review）
 
-- **进度**：P0（v0.1–0.4，U1 穿透体检 + 货架/排名/换仓双端 + 体验版）已随 PR #1 合入 main；P1（v0.5.1「问一问」对话 Agent：Web + 小程序 + 本地 chat-server + 9 个只读 MCP 工具 + U-C1 截图摄入）已随 **PR #2** 合入 main；真机实测后补的 v0.5.2（SSE 心跳 + `GET /metrics` 观测面板）在 **PR #3**（`p1/obs → main`）。交付清单、wire protocol 与设计图入口见 **`docs/03-CHAT-AGENT.md`** 与 `docs/design/`。本文其余部分仍为原始 v3 规划（U4/U5、DAG 工作流、评测与基线等属后续阶段）。
+- **进度**：P0（v0.1–0.4，U1 穿透体检 + 货架/排名/换仓双端 + 体验版）已随 PR #1 合入 main；P1（v0.5.1「问一问」对话 Agent：Web + 小程序 + 本地 chat-server + 只读 MCP 工具 + U-C1 截图摄入）已随 **PR #2** 合入 main；真机实测后补的 v0.5.2（SSE 心跳 + `GET /metrics` 观测面板）在 **PR #3**（`p1/obs → main`）；PR #3（v0.5.2 SSE 心跳 + 观测面板）与 PR #4（AppID 脱敏）已合入 main；v0.5.3–v0.5.5（P1.1：多图上传 ≤9 张、`compare_holdings` + 原生 1/3/6/12 月阶段收益对比表、浦发代销→兴银官网同款份额匹配、两端「问一问」独立悬浮入口、可续传回合 + 重试 + 管道表转原生表格、**换仓替代候选原生表（年化收益率、无净值）+ 按住语音输入（本机 faster-whisper）+ 文档/设计图同步守卫**）在 **PR #5**（`feat/p1.1-multi-compare → main`）。交付清单、wire protocol 与设计图入口见 **`docs/03-CHAT-AGENT.md`** 与 `docs/design/`。本文其余部分仍为原始 v3 规划（U4/U5、DAG 工作流、评测与基线等属后续阶段）。
 - **状态**：5 项 review 决策已由用户确认（2027-01-01 14:18）
 - **日期**：2027-01-01（v3：锁定决策；v2：按三条约束重写）
 - **框架**：阿里开源 MS-Agent（`modelscope/ms-agent`，Apache-2.0，v1.7.1 / 2026-12-29）

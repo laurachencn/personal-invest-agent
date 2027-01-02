@@ -20,8 +20,17 @@
     <view class="tab-btn {{tab == 'candidates' ? 'active' : ''}}" data-tab="candidates" bindtap="switchTab">R2/R3 候选</view>
     <view class="tab-btn {{tab == 'lookthrough' ? 'active' : ''}}" data-tab="lookthrough" bindtap="switchTab">穿透</view>
     <view class="tab-btn {{tab == 'advice' ? 'active' : ''}}" data-tab="advice" bindtap="switchTab">换仓</view>
-    <view class="tab-btn {{tab == 'chat' ? 'active' : ''}}" data-tab="chat" bindtap="switchTab">问一问</view>
     <view class="tab-btn {{tab == 'sources' ? 'active' : ''}}" data-tab="sources" bindtap="switchTab">口径</view>
+  </view>
+
+  <!-- 问一问：独立悬浮入口，不埋在 tab 列表里 -->
+  <view wx:if="{{tab != 'chat'}}" class="chat-fab" bindtap="openChat" aria-role="button" aria-label="打开问一问">
+    <view class="chat-fab-bubble">
+      <view class="chat-fab-dot"></view>
+      <view class="chat-fab-dot"></view>
+      <view class="chat-fab-dot"></view>
+    </view>
+    <view class="chat-fab-text">问一问</view>
   </view>
 
   <view wx:if="{{tab == 'overview'}}">
@@ -219,8 +228,11 @@
 
   <view wx:if="{{tab == 'chat'}}">
     <view class="panel chat-panel">
-      <view class="panel-title">问一问 · 本地投研 Agent</view>
-      <view class="hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 30–120 秒，请保持小程序在前台等待。</view>
+      <view class="chat-panel-head">
+        <view class="panel-title">问一问 · 本地投研 Agent</view>
+        <view class="chat-back" bindtap="switchTab" data-tab="overview">收起</view>
+      </view>
+      <view class="hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。可一次选多张产品截图（最多 9 张），本地 7B 模型通常需 15–60 秒，期间会自动保活连接，请保持小程序在前台。</view>
 
       <view wx:if="{{chatMessages.length == 0}}" class="chat-empty">
         <view class="chat-server {{chatServerOk ? 'ok' : 'off'}}">{{chatServerStatus}}</view>
@@ -232,32 +244,78 @@
         <view class="msg-row {{item.role}}" wx:for="{{chatMessages}}" wx:key="id" id="msg-{{item.id}}">
           <view class="msg-bubble">
             <view class="msg-role">{{item.role == 'user' ? '我' : '投研助手'}}</view>
-            <view wx:if="{{item.attach}}" class="msg-attach">
-              <image class="msg-attach-thumb" src="{{item.attach.preview}}" mode="aspectFill" />
-              <text class="msg-attach-meta">产品截图 · {{item.attach.summary}}</text>
+            <view wx:if="{{item.attachments.length > 0}}" class="msg-attach-list">
+              <view class="msg-attach-thumbs">
+                <image class="msg-attach-thumb" wx:for="{{item.attachments}}" wx:for-item="att" wx:for-index="ai" wx:key="preview" src="{{att.preview}}" mode="aspectFill" />
+              </view>
+              <text class="msg-attach-meta">{{item.attachments.length}} 张截图</text>
             </view>
             <view wx:if="{{item.tools.length > 0}}" class="tool-list">
               <view class="tool-chip {{t.ok === false ? 'tool-fail' : ''}}" wx:for="{{item.tools}}" wx:for-item="t" wx:key="key">· {{t.label}}{{t.ok === false ? '（失败）' : ''}}</view>
             </view>
+            <view wx:if="{{item.tables.length > 0}}" class="cmp-list">
+              <view class="cmp-card" wx:for="{{item.tables}}" wx:for-item="tbl" wx:key="id">
+                <view class="cmp-title">{{tbl.title}}</view>
+                <view class="cmp-asof" wx:if="{{tbl.as_of}}">数据日期 {{tbl.as_of}}</view>
+                <view class="cmp-group" wx:for="{{tbl.groups}}" wx:for-item="g" wx:key="title">
+                  <view class="cmp-gtitle">{{g.title}}</view>
+                  <view class="cmp-gsub" wx:if="{{g.subtitle}}">{{g.subtitle}}</view>
+                  <view class="cmp-table">
+                    <view class="cmp-row cmp-head">
+                      <view class="cmp-c-name">{{tbl.nameLabel}}</view>
+                      <view class="cmp-c-val" wx:for="{{tbl.headers}}" wx:for-item="h" wx:key="key">{{h.label}}</view>
+                    </view>
+                    <view class="cmp-row {{r.highlight ? 'cmp-hl' : ''}}" wx:for="{{g.rows}}" wx:for-item="r" wx:key="name">
+                      <view class="cmp-c-name">
+                        <view class="cmp-role {{r.highlight ? 'role-self' : 'role-alt'}}" wx:if="{{r.role}}">{{r.role}}</view>
+                        <view class="cmp-pname">{{r.name}}</view>
+                        <view class="cmp-pcode" wx:if="{{r.code}}">{{r.code}}</view>
+                      </view>
+                      <view class="cmp-c-val {{c.cls}}" wx:for="{{r.cells}}" wx:for-item="c" wx:key="key">{{c.text}}</view>
+                    </view>
+                  </view>
+                  <view class="cmp-note" wx:if="{{g.note}}">{{g.note}}</view>
+                  <view class="cmp-gfoot" wx:if="{{g.footnote}}">{{g.footnote}}</view>
+                </view>
+                <view class="cmp-foot">{{tbl.footnote}}</view>
+              </view>
+            </view>
             <text class="msg-text" wx:if="{{item.content}}" user-select="true">{{item.content}}</text>
-            <view class="msg-pending" wx:if="{{item.pending && !item.content}}">思考中，正在查本地数据…</view>
-            <view class="msg-error" wx:if="{{item.error}}">{{item.error}}</view>
+            <view class="msg-pending" wx:if="{{item.pending && !item.content && item.tables.length == 0}}">思考中，正在查本地数据…</view>
+            <view class="msg-error" wx:if="{{item.error}}">
+              <text class="msg-error-text">{{item.error}}</text>
+              <view class="msg-retry" wx:if="{{item.retryable}}" data-idx="{{index}}" bindtap="retryLastChat">重试</view>
+            </view>
           </view>
         </view>
       </scroll-view>
 
-      <view wx:if="{{chatAttach}}" class="chat-attach-box">
-        <image class="chat-attach-thumb" src="{{chatAttach.preview}}" mode="aspectFill" />
-        <view class="chat-attach-meta">
-          <view class="chat-attach-title">产品截图</view>
-          <view class="chat-attach-info">{{chatAttach.summary}}</view>
+      <view wx:if="{{chatAttachments.length > 0}}" class="attach-strip">
+        <view class="attach-strip-head">已选 {{chatAttachments.length}} / 9 张 · 点缩略图右上角可移除</view>
+        <scroll-view scroll-x class="attach-scroll">
+          <view class="attach-item" wx:for="{{chatAttachments}}" wx:key="id">
+            <image class="attach-thumb" src="{{item.preview}}" mode="aspectFill" />
+            <view class="attach-remove" data-idx="{{index}}" catchtap="removeChatAttach">×</view>
+            <view class="attach-info">{{item.summary}}</view>
+          </view>
+        </scroll-view>
+      </view>
+      <view wx:if="{{chatRecording || chatAsrBusy}}" class="voice-bar {{voiceCancelArmed ? 'cancel' : ''}}">
+        <view class="voice-row">
+          <view class="voice-dot"></view>
+          <view class="voice-text">{{chatAsrBusy ? '正在识别语音…' : (voiceCancelArmed ? '松开 取消' : (voiceHandsfree ? '免提录音中' : '正在聆听…'))}}</view>
+          <view class="voice-timer" wx:if="{{chatRecording}}">{{voiceElapsedText}}</view>
+          <view class="voice-cancel" wx:if="{{chatRecording && !voiceHandsfree}}" catchtap="cancelVoice">取消</view>
+          <view class="voice-done" wx:if="{{chatRecording && voiceHandsfree}}" catchtap="finishVoiceTap">完成</view>
+          <view class="voice-cancel" wx:if="{{chatRecording && voiceHandsfree}}" catchtap="cancelVoice">取消</view>
         </view>
-        <view class="chat-attach-remove" bindtap="removeChatAttach">移除</view>
+        <view class="voice-hint">{{chatAsrBusy ? '本机 faster-whisper 转文字，音频不上传云端' : (voiceCancelArmed ? '松开手指取消本次录音' : (voiceHandsfree ? '再点一次「语音」或「完成」结束并转文字' : '松开发送 · 上滑取消'))}}</view>
       </view>
       <view class="chat-input-row">
         <view class="chat-attach-btn {{chatOcrBusy ? 'disabled' : ''}}" bindtap="chooseScreenshot">{{chatOcrBusy ? '识别中' : '截图'}}</view>
-        <input class="chat-input" value="{{chatInput}}" bindinput="onChatInput" placeholder="问持仓、缺口、换仓…（可附截图）" confirm-type="send" bindconfirm="sendChat" maxlength="500" disabled="{{chatSending}}" />
-        <view class="chat-send {{chatSending || (!chatInput && !chatAttach) ? 'disabled' : ''}}" bindtap="sendChat">{{chatSending ? '生成中…' : '发送'}}</view>
+        <input class="chat-input" value="{{chatInput}}" bindinput="onChatInput" placeholder="问持仓、缺口、换仓…（可附截图或按住语音）" confirm-type="send" bindconfirm="sendChat" maxlength="500" disabled="{{chatSending}}" />
+        <view class="chat-mic-btn {{chatRecording ? 'recording' : ''}} {{(!chatVoiceReady || chatAsrBusy || chatSending) ? 'disabled' : ''}}" bindtouchstart="startVoice" bindtouchmove="moveVoice" bindtouchend="endVoice" bindtouchcancel="cancelVoice">{{chatRecording && voiceHandsfree ? '完成' : '语音'}}</view>
+        <view class="chat-send {{chatSending || chatRecording || chatAsrBusy || (!chatInput && !chatAttachments.length) ? 'disabled' : ''}}" bindtap="sendChat">{{chatSending ? '生成中…' : '发送'}}</view>
       </view>
       <view class="chat-foot">
         <view class="chat-status">{{chatStatus}}</view>

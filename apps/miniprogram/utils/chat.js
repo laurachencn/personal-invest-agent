@@ -5,6 +5,17 @@ function newSessionId() {
   return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+function newTurnId() {
+  return 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+// A bare "重试"/"再试一次" typed after a failed turn should re-send the
+// previous question + attachments instead of asking the model about the word.
+var RETRY_TEXT_RE = /^(重试|再试一次|再来一次|重发|retry)$/i;
+function isRetryText(text) {
+  return RETRY_TEXT_RE.test(String(text || '').trim());
+}
+
 // Incremental UTF-8 decoder. Chunk boundaries from wx.request(onChunkReceived) can split
 // a multi-byte Chinese character; incomplete tail bytes are kept for the next chunk.
 function createUtf8Decoder() {
@@ -113,26 +124,123 @@ function applyChatEvent(messages, assistantIndex, ev) {
     list[assistantIndex] = msg;
     return { messages: list, status: '正在生成…' };
   }
+  if (ev.type === 'table') {
+    if (!msg.tables) msg.tables = [];
+    msg.tables = msg.tables.concat([normalizeTableEvent(ev)]);
+    list[assistantIndex] = msg;
+    return { messages: list, status: '已生成对比表，正在整理结论…' };
+  }
   if (ev.type === 'done') {
     if (ev.reply) msg.content = ev.reply;
     msg.pending = false;
+    msg.retryable = false;
+    msg.error = '';
     msg.meta = ev.meta || {};
     list[assistantIndex] = msg;
     return { messages: list, status: '' };
   }
   if (ev.type === 'error') {
+    // bad_reply：已流式显示的只是模型把工具调用写成的残片，丢掉，只留错误与重试
+    if (ev.code === 'bad_reply') msg.content = '';
     msg.pending = false;
     msg.error = ev.message || '请求失败';
     msg.errorCode = ev.code || 'error';
+    msg.retryable = true;
     list[assistantIndex] = msg;
     return { messages: list, status: '' };
   }
   return { messages: list, status: null };
 }
 
-function buildChatPayload(message, sessionId, attachmentText) {
+var MAX_ATTACHMENTS = 9;
+
+// Turn a server `table` event into a render-ready shape (cells with direction class).
+function normalizeTableEvent(ev) {
+  var allCols = (ev && ev.columns) || [];
+  var nameCol = null;
+  var valueCols = [];
+  allCols.forEach(function (c) {
+    if (c.key === 'name') nameCol = c;
+    else valueCols.push(c);
+  });
+  // Only return-compare tables get red/green direction colors; generic
+  // markdown tables (gap %, status, etc.) stay neutral.
+  var numeric = !ev || ev.kind !== 'markdown';
+  var groups = ((ev && ev.groups) || []).map(function (g) {
+    return {
+      title: g.title || '',
+      subtitle: g.subtitle || '',
+      note: g.note || '',
+      footnote: g.footnote || '',
+      rows: (g.rows || []).map(function (r) {
+        var cells = valueCols.map(function (c) {
+          var raw = r[c.key];
+          var text = (raw === null || raw === undefined || raw === '') ? '—' : String(raw);
+          var cls = 'flat';
+          if (numeric && text !== '—') {
+            var n = parseFloat(text);
+            if (!isNaN(n)) cls = n > 0 ? 'up' : (n < 0 ? 'down' : 'flat');
+          }
+          return { key: c.key, text: text, cls: cls };
+        });
+        return {
+          role: r.role || '',
+          name: r.name || '',
+          code: r.code || '',
+          highlight: !!r.highlight,
+          cells: cells
+        };
+      })
+    };
+  });
+  return {
+    id: (ev && ev.id) || '',
+    title: (ev && ev.title) || '阶段收益对比',
+    as_of: (ev && ev.as_of) || '',
+    nameLabel: (ev && ev.nameLabel) || (nameCol && nameCol.label) || '产品',
+    headers: valueCols.map(function (c) { return { key: c.key, label: c.label || c.key }; }),
+    groups: groups,
+    footnote: (ev && ev.footnote) || ''
+  };
+}
+
+// Append recognized voice text to whatever the user already typed (no duplicates).
+function appendVoiceText(existing, incoming) {
+  var cur = String(existing || '').trim();
+  var add = String(incoming || '').trim();
+  if (!add) return cur;
+  if (!cur) return add;
+  if (cur.indexOf(add) >= 0) return cur;
+  return cur + ' ' + add;
+}
+
+function appendAttachments(list, incoming, max) {
+  var cap = typeof max === 'number' ? max : MAX_ATTACHMENTS;
+  var cur = (list || []).slice();
+  var add = (incoming || []).slice();
+  var room = Math.max(0, cap - cur.length);
+  var accepted = add.slice(0, room);
+  return { items: cur.concat(accepted), skipped: Math.max(0, add.length - accepted.length) };
+}
+
+function attachmentsSummary(list) {
+  var arr = list || [];
+  if (!arr.length) return '';
+  if (arr.length === 1) return arr[0].summary || '1 张截图';
+  return arr.length + ' 张截图';
+}
+
+function buildChatPayload(message, sessionId, attachments) {
   var body = { message: message || '', session_id: sessionId, stream: true };
-  var att = typeof attachmentText === 'string' ? attachmentText.trim() : '';
+  if (Array.isArray(attachments)) {
+    var items = attachments.map(function (a) {
+      if (typeof a === 'string') return a.trim();
+      return String((a && a.text) || '').trim();
+    }).filter(function (t) { return !!t; }).map(function (t) { return { text: t }; });
+    if (items.length) body.attachments = items;
+    return body;
+  }
+  var att = typeof attachments === 'string' ? attachments.trim() : '';
   if (att) body.attachment_text = att;
   return body;
 }
@@ -160,10 +268,17 @@ function initialChatState() {
 }
 
 module.exports = {
+  MAX_ATTACHMENTS: MAX_ATTACHMENTS,
   newSessionId: newSessionId,
+  newTurnId: newTurnId,
+  isRetryText: isRetryText,
   createUtf8Decoder: createUtf8Decoder,
   parseSseBuffer: parseSseBuffer,
   applyChatEvent: applyChatEvent,
+  normalizeTableEvent: normalizeTableEvent,
+  appendVoiceText: appendVoiceText,
+  appendAttachments: appendAttachments,
+  attachmentsSummary: attachmentsSummary,
   buildChatPayload: buildChatPayload,
   screenshotSummary: screenshotSummary,
   initialChatState: initialChatState

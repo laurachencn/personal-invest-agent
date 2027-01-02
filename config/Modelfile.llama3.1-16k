@@ -1,0 +1,8 @@
+# 16k 上下文的 llama3.1:8b 派生模型（本地对话默认使用）：
+#   ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k
+# 为什么需要：Ollama 默认 num_ctx=4096，而本项目的请求 = 系统提示 + 10 个工具 schema
+# + 最多 9 张截图的 OCR 文本 + 最近 6 轮历史，3 张截图时已达 ~4700 tokens。
+# 超出后 Ollama 会静默截断提示（server.log: "truncating input prompt"），
+# 模型丢失工具模板，会把工具调用写成正文（如 invest---screen_products(...)）。
+FROM llama3.1:8b
+PARAMETER num_ctx 16384

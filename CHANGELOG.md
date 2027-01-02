@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.5.6] - 2027-01-02
+
+### Fixed
+- **多截图提问只回一行工具调用文本**（现场：3 张产品截图 + 「按最近 3-6 个月年化收益排序」，助手回复 ```` ``` invest---screen_products(bucket="R2", limit=10) ``` ````，没有调用 `compare_holdings`，也没有正文）：
+  - 根因：Ollama 默认 `num_ctx=4096`，而本轮请求（系统提示 + 10 个工具 schema + 3 张截图 OCR + 历史）≈ 4660 tokens；Ollama 静默截断输入（`~/.ollama/logs/server.log`：`truncating input prompt limit=2050 prompt=4660 keep=4 new=2050`，`ollama server` 以 `-c 4096` 启动），模型丢失系统提示 / 工具模板，只吐出 17 tokens 的纯文本伪调用，这一个回合只有 1 次 LLM 调用、没有真正的工具事件。
+  - 新增 `config/Modelfile.llama3.1-16k`（`FROM llama3.1:8b` + `PARAMETER num_ctx 16384`）；`ollama create llama3.1:8b-16k -f config/Modelfile.llama3.1-16k` 后 `agent.yaml` 默认改用 `llama3.1:8b-16k`（`ollama ps` 确认 `CONTEXT 16384`，GPU 常驻 ≈ 6.9 GB）。`agent.yaml` 每轮读取，改配置无需重启 `chat-server`。
+  - `chat/engine.py:looks_like_tool_call_only` 扩展：除裸工具 JSON 外，也识别**纯文本伪工具调用**（`invest---screen_products(bucket="R2", limit=10)`、`compare_holdings(products=[...])`，带不带代码围栏均可，仅限已知工具名）→ 统一 `bad_reply` 可重试错误，不写入会话历史。
+  - Web（`apps/web/template.html`）与小程序（`utils/chat.js`）：收到 `bad_reply` 时丢弃已流式显示的伪调用残片，只保留「⚠ 提示 + 重试」；其它错误码仍保留已生成的半截文本。
+- 同步：`docs/03-CHAT-AGENT.md`（v0.5.6，新增 5.8 根因与修复、6.0 模型创建命令、测试数）、`README.md`、`docs/design/chat-architecture.svg` + 导出 PNG（默认模型与版本标签）；测试：全量 **201 passed**（`test_chat.py` 67、`js/chat_utils.test.mjs` 19）。
+
+## [0.5.5] - 2027-01-02
+
+### Added
+- **换仓替代候选原生表（`table(kind: "advice")`）**：`advise_holding` / `get_holding_advice` 成功结果不再由 7B 用竖线拼行输出，而由 `chat/tables.py:build_advice_table` 原生渲染——**每个替代候选一行**（产品（名称 + 代码）/ 年化收益率 / 期限 / 申购状态）。年化收益率由 `annualized_pct` 计算：优先 `ret_12m`，缺失时取最长可用窗口 `ret_6m / ret_3m / ret_1m` 以 `(1 + r/100)^(12/months) - 1` 复利折算；**绝不使用 `latest_nav`（单位净值）**。脚注写明口径与「不含净值」。`msagent.RESULT_FORWARD_TOOLS` 加入两个换仓工具，`engine.TABLE_BUILDERS` 按工具名路由构表（`compare_holdings→return_compare`、两个换仓工具→`advice`）；无正文时兜底文案为「换仓候选见下方列表（数据来自本地工具，仅作个人研究记录，不构成投资建议）。」
+- **按住语音输入（两端，v0.5.5）**：输入区麦克风按钮**按住说话 → 松手转文字**（上滑取消 · 快速轻点切免提 · 60 s 上限 · 权限被拒引导），音频 base64 上传新端点 `POST /api/asr`（≤8 MB，wav/mp3/m4a/webm/ogg…）→ 本机 `faster-whisper`（ctranslate2 CPU int8，模型 `local/asr_models/whisper-small`，gitignored）转写 → 文本**追加到输入框**（可编辑、不自动发送）。Web 用 `MediaRecorder`，小程序用 `wx.getRecorderManager()`（mp3 16 kHz 单声道）。新增 `chat/asr.py`（`transcribe_audio_bytes` / `_decode_audio_f32` PyAV 自行解码为 16 kHz mono float32 以兼容 `av 19.2`、`ZH_PROMPT` 中文金融先验、`asr_available/asr_model_name`），可选依赖 `[project.optional-dependencies].voice = ["faster-whisper>=1.1"]`。`/api/health` 新增 `features.voice_input`、`features.asr_model`、`limits.voice_max_bytes`；错误码 `too_short`(400) / `no_speech`(422) / `asr_unavailable`(503) / `asr_failed`(502) / `timeout`(504)。实测：`say -v Tingting` 合成中文 wav（178 KB）→「我持有9K90055W已经60天要不要换。」，含模型加载 ≈ 4.4 s。
+- **提示词去竖线 / 去净值**（`agent.yaml` 规则 0 / 2 / 5 / 6 / 7）：全局禁止用 `|` 拼字段、禁止输出单位净值；收益只写年化收益率；替代候选由系统表格展示，正文不逐项罗列；`strip_pipe_tables(strip_rows=True)` 兜底剥掉正文含 `|` 的行。
+- **文档 / 设计图同步守卫 + PR 模板**：`tests/test_repo_hygiene.py:test_docs_and_design_sync_with_current_version` 校验 `pyproject` 与 `__version__` 一致、CHANGELOG 含当前版本、`docs/03-CHAT-AGENT.md` 含当前版本、8 个设计资产存在、`server.py` 所有 `/api/...` 路由与 `features` 标志均出现在文档与 `chat-architecture.svg`、PR 模板列出设计图文件名；新增 `.github/PULL_REQUEST_TEMPLATE.md`（变更内容 / 功能清单 / 文档与设计图同步 checklist / 测试 / 边界与风险）。
+- **ms-agent voice 能力调研（结论写入 `docs/03-CHAT-AGENT.md` 5.7）**：ms-agent 1.7.x 仅提供 TTS 工具 `ms_agent.tools.audio_generator`（`AudioGenerator` / `EdgeTTSGenerator.generate_audio(text)`，需 `edge-tts` 包并访问微软云端，默认 `zh-CN-YunjianNeural`），**没有 ASR / voice agent / 实时语音**；故语音输入自建本机 ASR，不引入云端；后续若要语音播报回答可接入 `AudioGenerator`（需单独开关与明示）。
+- **设计图 / mock 更新到 v0.5.5**：`chat-architecture.svg`（+ `POST /api/asr`、faster-whisper、`advice` 表、10 个 MCP 工具）、`chat-user-flow.svg`（语音路径改为已实现 + 6 类降级卡含语音失败）、`chat-ux-mock.html`（状态 3 / 小程序 E 语音改为已实现、替代候选按年化收益率、决策 01 更新）及全部导出 PNG 重新生成。
+
+### Changed
+- 版本号 0.5.5；`pyproject.toml` 新增可选依赖 `voice = ["faster-whisper>=1.1"]`。
+- `apps/web/template.html`：新增 `.chat-mic-btn` / `.voice-bar`（录音 / 识别中 / 取消 状态条）；`apps/miniprogram/pages/index/*`：输入行新增「语音」按住按钮与 `.voice-bar`，`sendChat` / `clearChat` 在录制或识别中禁用 / 取消；`utils/chat.js` 新增 `appendVoiceText`。
+- 测试：全量 **200 passed**（新增 `tests/test_tables.py` 3 个、`tests/test_chat.py` 8 个、`tests/test_repo_hygiene.py` 1 个、`tests/js/chat_utils.test.mjs` 1 个；`tests/test_miniprogram_chat.py` 断言语音接线）。
+
+### Fixed
+- 换仓回答里替代候选被 7B 拼成一行（`名称 | 挡位 | 期限档 | 1M | 3M | 6M | 12M | 状态 | 管理/销售/赎回费`）且夹带 `latest_nav` → 原生表每个候选一行、只显示年化收益率。
+- `faster-whisper 1.2.1` 内置解码器与 `av 19.2` 不兼容（`open() got an unexpected keyword argument 'metadata_errors'`）→ 改用自写 PyAV 解码（`AudioFifo` + `AudioResampler`）后把 numpy 波形传给 `model.transcribe`。
+- 国内直连 HuggingFace 无法下载 whisper 模型 → 支持本地目录优先加载（`local/asr_models/whisper-{model}`，`INVEST_ASR_MODEL` / `INVEST_ASR_MODEL_DIR` 可换），缺失时才回退 `hf-mirror`。
+
+## [0.5.4] - 2027-01-02
+
+### Added
+- **可续传回合（resumable turns）**：`POST /api/chat` 流式请求新增 `turn_id` 与 `since`（上次收到的最大 `seq`）。服务端把一轮生成放进后台任务、与 HTTP 连接解耦，事件序列带连续 `seq` 缓存在内存（`TurnRegistry`，12 轮 / TTL 300 s）；移动端断线后用同一 `turn_id` + `since` 重连，只补发缺失事件，**不重跑模型**。所有 SSE 事件新增 `seq` 字段；`/api/health.features.resumable_turns`。
+- **两端自动重连 + 手动重试**：小程序与网页在传输中断时自动重连 3 次（500 / 1500 / 3000 ms 退避，沿用同一 `turn_id` + `since`）；重连仍失败则在错误气泡显示「重试」按钮（`/api/chat` 仍可用原 payload 续传），输入框单独发送「重试 / 再试一次 / retry」也会映射为重发上一轮（含截图），不再把「重试」两个字交给模型。
+- **非对比回答的管道表 → 原生表格**：`chat/tables.py:extract_markdown_tables` 从正文提取 Markdown 管道表（如 `get_gaps` 的缺口表/候选表），转为 `{"type":"table","kind":"markdown",...}` 事件（首列取表头标签，`nameLabel`；数值不套用红绿涨跌色），并从正文剥离；两端渲染器支持通用列数与无 role 行。
+- 新增 `features.resumable_turns`；`engine.looks_like_tool_call_only` 检测整条回复为裸工具调用 JSON；`utils/chat.js` 新增 `newTurnId` / `isRetryText`，`applyChatEvent` 错误事件标记 `retryable`。
+
+### Fixed
+- **真机「连接被中断（request:fail interrupted）」丢结果**：此前连接一断服务端就把整轮生成取消（遥测 `status: cancelled`、`tables: 0`），用户重试要重新等 60–90 s。现在断线不影响后台继续生成，重连即取回进度与最终表格；遥测记录的是真实完成状态而非 `cancelled`。
+- **裸工具调用 JSON 泄漏**：7B 在无上下文短消息（如单独输入「重试」）时会输出 `{"name": "get_gaps", "parameters": {}}` 当作回答并写入会话历史，污染后续对话。现在服务端识别后返回可重试错误 `bad_reply`（提示把问题问具体），不写入历史；前端错误气泡提供「重试」按钮。
+- **18:02 真机截图中的原始竖线表**：`get_gaps` 等非 `compare_holdings` 回答不再显示 `| --- |` 文本，而是原生表格卡。
+- 版本号 0.5.4；测试：全量 188 passed（新增 `tests/test_tables.py` 2 个、`tests/test_chat.py` 6 个、`tests/js/chat_utils.test.mjs` 3 个）。
+
+## [0.5.3] - 2027-01-02
+
+### Added
+- **多图截图上传（最多 9 张）**：`POST /api/chat` 新增 `attachments: [{text}]`（兼容旧 `attachment_text`；单张 ≤1500 字、合计 ≤9000 字，超限 400）。`engine.compose_user_message` 生成 `[图 i/N]` 分块 + `[OCR 结构化字段] product_codes=a,b…；attachment_count=N`；`held_days` / `amount_cny` 仅在**所有图都给同一值**时才进全局字段，避免把某一张图的持有天数套到全部产品。`/api/health` 新增 `limits.max_attachments`、`limits.max_total_attachment_chars`、`features.multi_screenshot`、`features.native_tables`。
+- **原生阶段收益对比表**：新增 MCP 工具 `compare_holdings(products, held_days?, amount_cny?, limit=3)`（一次对比 1–8 个产品，输出 1/3/6/12 月收益、同类分位、推荐候选；**只比较用户本次提供的产品，不读取也不假设用户实际持仓**；`scope_note` 明示）。chat server 在 `tool done` 转发白名单工具结果，`chat/tables.py:build_compare_table` 生成 `{"type":"table","kind":"return_compare","id":"t1","columns":[{产品,1个月,3个月,6个月,12个月}],"groups":[…]}` SSE 事件（流式）与 `done.tables`（非流式），回复正文剥掉竖线表并收敛为 ≤320 字短结论（有表时）。金额/百分比格式化、缺失显示「—」、正红负绿、免责声明「对比仅基于你本次提供的产品，不代表你的实际持仓」。
+- **浦发代销 → 兴银官网同款份额匹配**：`data/shelf_match.py` 用 `short_name` 精确 / 去括号 / 基础名+份额字母（份额字母必须一致，不静默回退）把浦发代销代码映射到兴银官网同款份额，从而补齐 1/3/6/12 月阶段收益与同类候选；浦发页面披露的单一收益口径（`rate_value/rate_basis`）仅作脚注（「口径不同，未并入对比」）。`advise_holding` 同步支持浦发代码；未匹配同款时显式说明缺阶段收益，不编造数字。
+- **小程序**：多图选择（`wx.chooseMedia` 可多次追加、上限 9）、横向缩略图条（可移除）、逐张串行 OCR（单张失败不阻塞）、`utils/chat.js` 新增 `normalizeTableEvent` / `appendAttachments` / `attachmentsSummary` / `MAX_ATTACHMENTS`；WXML flex 行原生表格卡（`cmp-table`，窄屏压缩列宽不横向滚动）；**「问一问」从 tab 栏移出，改为右下角固定悬浮小图标**（打开后头部「收起」返回）。
+- **Web**：`<input multiple>` + 多图缩略条（可移除）、`renderChatTable` 纯 DOM 渲染 `table` 事件；**移除顶部「问一问」tab，改为右下角悬浮入口**（`#chatFab`），面板头部「收起」；390px 窄屏下表格压缩列宽自适应。
+- **小模型参数容错**：`compare_holdings` 的 `products` 改为宽松类型（`Any`）+ `_coerce_product_list`，接受字符串、逗号/顿号/换行分隔、JSON 数组串、带方括号的字符串、整数列表（7B 会把 `2301222149` 当 JSON number 传）、字典列表；MCP 工具结果被 ms-agent 参数校验拒绝时（`execute tool call error…`）不再误判为成功，前端工具 chip 显示失败。
+- 观测：`TurnRecord` 新增 `attachment_count`、`tables`；`instrument_turn` 统计 `table` 事件数。
+- 测试：全量 **180 passed**；新增 `tests/test_tables.py`（表格构建 / 逐图持有天数覆盖 / 正文收敛 / 竖线表剥离）、`tests/test_compare.py`（份额匹配、浦发代销对比、参数容错、去重）、`tests/test_chat.py` 多图与 table 事件用例；`tests/js/chat_utils.test.mjs` 14 个用例。
+
+### Fixed
+- 多图对比时 7B 曾把 3 张图的 `held_days` 全按第一张的 60 天展示 → 表格改用每张图自身 OCR 的 `held_days`（`_attachment_held_days` + `held_days_by_code`）。
+- 7B 在正文输出大段字段罗列（含 `管理费: null`）与竖线表 → 有原生表格时服务端剥表并把正文收敛为短结论。
+
 ## [0.5.2] - 2027-01-02
 
 ### Added

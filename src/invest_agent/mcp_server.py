@@ -1,17 +1,22 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
+from . import DISCLAIMER
 from .config import data_home, repo_root
 from .core.advisor import advise_with_enrichment, default_rules
 from .core.resolver import is_confident, resolve_from_text, resolve_product
 from .data import xingyin
+from .data.shelf_match import match_xingyin_row
+from .data.spdb import load_spdb_shelf
 from .data.wealth import load_wealth
 from .snapshot import load_snapshot
 
 server = MCPServer("personal-invest-agent")
+SPDB_FILE = "wealth_spdb.csv"
 
 
 def _snap() -> dict:
@@ -20,6 +25,94 @@ def _snap() -> dict:
 
 def _dumps(obj) -> str:
     return json.dumps(obj, ensure_ascii=False)
+
+
+def _live_mode() -> bool:
+    try:
+        return str((_snap().get("meta") or {}).get("mode") or "") == "live"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _load_wealth_pool(home):
+    """兴银理财产品池：数据目录 → 仓库 local/（live）→ fixtures。"""
+    src = home / "wealth_xingyin.csv"
+    if not src.exists() and _live_mode():
+        src = repo_root() / "local" / "wealth_xingyin.csv"
+    if not src.exists():
+        src = repo_root() / "fixtures" / "wealth_products.sample.csv"
+    return load_wealth(src), src
+
+
+def _load_spdb_pool(home):
+    """浦发代销货架（可为 None）。"""
+    candidates = [home / SPDB_FILE]
+    if _live_mode():
+        candidates.append(repo_root() / "local" / SPDB_FILE)
+    for p in candidates:
+        if p.exists():
+            try:
+                df = load_spdb_shelf(p)
+            except Exception:  # noqa: BLE001
+                continue
+            if "short_name" not in df.columns:
+                df["short_name"] = ""
+            return df, p
+    return None, None
+
+
+def _xingyin_codes(products) -> set[str]:
+    if "source_url" not in products.columns:
+        return set()
+    return set(products.loc[products["source_url"].astype(str).str.startswith(xingyin.BASE), "product_code"].astype(str))
+
+
+def _advise_row(row: dict, products, days: int, home, cache: dict, xy_codes: set[str]) -> dict:
+    def enrich_fn(codes):
+        codes = [c for c in codes if str(c) in xy_codes]
+        if not codes:
+            return {}
+        out = xingyin.enrich_codes(codes, cache)
+        xingyin.save_price_cache(cache, home)
+        return out
+
+    return advise_with_enrichment(row, days, products, default_rules(), enrich_fn=enrich_fn, shortlist_size=8)
+
+
+def _resolve_with_pools(query: str, products, spdb):
+    """Resolve a code/name across 兴银 pool (primary) and 浦发 shelf (fallback).
+
+    Returns one of:
+      {"kind": "xingyin", "row": dict, "score": float, "match": str}
+      {"kind": "spdb", "row": dict(spdb), "xingyin_row": dict | None, "link": dict | None}
+      {"kind": "need_confirm", "candidates": [...]}
+      {"kind": "none"}
+    """
+    hits = resolve_product(query, products, top_k=5) or resolve_from_text(query, products, top_k=5)
+    if hits:
+        if not is_confident(hits):
+            return {
+                "kind": "need_confirm",
+                "candidates": [{k: h[k] for k in ("product_code", "product_name", "risk_level", "score")} for h in hits],
+            }
+        return {"kind": "xingyin", "row": dict(hits[0]["row"]), "score": hits[0]["score"], "match": hits[0]["match"]}
+    if spdb is not None and len(spdb):
+        s_hits = resolve_product(query, spdb, top_k=5) or resolve_from_text(query, spdb, top_k=5)
+        if s_hits:
+            if not is_confident(s_hits):
+                return {
+                    "kind": "need_confirm",
+                    "candidates": [{k: h[k] for k in ("product_code", "product_name", "risk_level", "score")} for h in s_hits],
+                }
+            srow = dict(s_hits[0]["row"])
+            link = match_xingyin_row(srow, products)
+            xy_row = None
+            if link:
+                m = products[products["product_code"].astype(str) == str(link["xingyin_code"])]
+                if len(m):
+                    xy_row = dict(m.iloc[0])
+            return {"kind": "spdb", "row": srow, "xingyin_row": xy_row, "link": link, "score": s_hits[0]["score"]}
+    return {"kind": "none"}
 
 
 @server.tool()
@@ -413,10 +506,12 @@ def get_lookthrough() -> str:
 
 @server.tool()
 def advise_holding(product: str, held_days: int, amount_cny: float | None = None, refresh: bool = False) -> str:
-    """Rule-based hold/watch/switch-candidate advice for ONE bank wealth product the user holds.
+    """Rule-based hold/watch/switch-candidate advice for ONE bank wealth product the user holds OR is considering.
 
-    product: product code or product name (e.g. 9S65024A or 兴银理财丰利逸动...)
-    held_days: how many days the user has held it
+    product: product code or product name (e.g. 9S65024A, 2301222149 or 稳利恒盈6号X款 9个月A).
+      Codes from 浦发银行代销 shelf are mapped to the same 兴银理财 share when possible
+      (exact short-name match) so 1/3/6/12m returns and same-group peers are available.
+    held_days: how many days the user has held it (0 when unknown / not yet held)
     Returns action (hold/watch/switch_candidate/locked/maturity_plan/insufficient_data), reasons,
     peer percentiles and up to 3 same-risk/same-tenor alternatives with 1/3/6/12m returns and fees.
     This is a rule-based research record, NOT investment advice or a trade instruction.
@@ -428,43 +523,307 @@ def advise_holding(product: str, held_days: int, amount_cny: float | None = None
     except Exception:
         return _dumps({"error": "held_days must be a non-negative integer"})
     home = data_home()
-    src = home / "wealth_xingyin.csv"
-    if not src.exists() and str((_snap().get("meta") or {}).get("mode") or "") == "live":
-        # a live data-dir may only carry snapshot.json (e.g. local/live_demo); the
-        # real product pool still lives under the repo's default local/.
-        src = repo_root() / "local" / "wealth_xingyin.csv"
-    if not src.exists():
-        src = repo_root() / "fixtures" / "wealth_products.sample.csv"
     try:
-        products = load_wealth(src)
+        products, src = _load_wealth_pool(home)
     except Exception as e:  # noqa: BLE001
         return _dumps({"error": f"cannot load wealth products: {e}"})
     q = str(product or "").strip()
     if not q:
         return _dumps({"error": "empty product"})
-    hits = resolve_product(q, products, top_k=5) or resolve_from_text(q, products, top_k=5)
-    if not hits:
+    spdb, spdb_src = _load_spdb_pool(home)
+    resolved = _resolve_with_pools(q, products, spdb)
+    kind = resolved["kind"]
+    if kind == "none":
         return _dumps({"error": "product not found", "hint": "run invest-agent refresh-wealth first, or pass the exact product code"})
-    if not is_confident(hits):
-        return _dumps({"need_confirm": True, "candidates": [{k: h[k] for k in ("product_code", "product_name", "risk_level", "score")} for h in hits]})
-    row = dict(hits[0]["row"])
+    if kind == "need_confirm":
+        return _dumps({"need_confirm": True, "candidates": resolved["candidates"]})
+
     cache = xingyin.load_price_cache(home)
-    xingyin_codes = set(products.loc[products["source_url"].astype(str).str.startswith(xingyin.BASE), "product_code"].astype(str)) if "source_url" in products.columns else set()
-
-    def enrich_fn(codes):
-        codes = [c for c in codes if str(c) in xingyin_codes]
-        if not codes:
-            return {}
-        out = xingyin.enrich_codes(codes, cache)
-        xingyin.save_price_cache(cache, home)
-        return out
-
-    res = advise_with_enrichment(row, days, products, default_rules(), enrich_fn=enrich_fn, shortlist_size=8)
+    xy_codes = _xingyin_codes(products)
+    if kind == "xingyin":
+        row = resolved["row"]
+        res = _advise_row(row, products, days, home, cache, xy_codes)
+        res["matched"] = {"product_code": row["product_code"], "score": resolved["score"], "match": resolved["match"]}
+        res["data_source"] = str(src.name)
+    else:  # spdb shelf
+        srow = resolved["row"]
+        xy_row = resolved["xingyin_row"]
+        if xy_row is None:
+            return _dumps(
+                {
+                    "error": "该产品来自浦发银行代销货架，但未匹配到兴银理财官网同款份额，缺 1/3/6/12 月阶段收益，无法做同类比较",
+                    "product": {k: srow.get(k) for k in ("product_code", "product_name", "risk_level", "term_desc", "purchase_status", "rate_value", "rate_basis", "channel")},
+                    "hint": "可以只说明产品信息与披露的单一收益口径（注意口径不同），不要编造阶段收益",
+                }
+            )
+        res = _advise_row(xy_row, products, days, home, cache, xy_codes)
+        link = resolved["link"] or {}
+        notes = list(res.get("notes") or [])
+        notes.append(
+            f"该产品来自浦发银行代销货架，阶段收益与同类比较按兴银理财官网同款份额 {link.get('xingyin_code')}"
+            f"（{link.get('short_name') or link.get('xingyin_name')}）计算；浦发页面披露 {srow.get('rate_basis')} {srow.get('rate_value')}%（口径不同，未混用）"
+        )
+        res["notes"] = notes
+        p = dict(res.get("product") or {})
+        p.update(
+            {
+                "product_code": srow.get("product_code"),
+                "product_name": srow.get("product_name"),
+                "risk_level": srow.get("risk_level") or p.get("risk_level"),
+                "product_type": srow.get("product_type") or p.get("product_type"),
+                "term": srow.get("term_desc") or p.get("term"),
+                "term_days": srow.get("term_days") if srow.get("term_days") is not None else p.get("term_days"),
+                "purchase_status": srow.get("purchase_status") or p.get("purchase_status"),
+                "channel": srow.get("channel") or p.get("channel"),
+                "issuer": srow.get("manager") or p.get("issuer"),
+                "source": srow.get("source") or p.get("source"),
+                "source_url": srow.get("source_url") or p.get("source_url"),
+                "as_of": srow.get("as_of") or p.get("as_of"),
+                "matched_xingyin_code": link.get("xingyin_code"),
+                "match_note": f"对应兴银理财官网 {link.get('xingyin_code')}（{link.get('short_name') or ''}，{link.get('match')}）",
+                "rate_value": srow.get("rate_value"),
+                "rate_basis": srow.get("rate_basis"),
+            }
+        )
+        res["product"] = p
+        res["matched"] = {"product_code": srow.get("product_code"), "score": resolved.get("score"), "match": link.get("match")}
+        res["data_source"] = str(spdb_src.name) if spdb_src else SPDB_FILE
     if amount_cny is not None:
         res["amount_cny"] = amount_cny
-    res["matched"] = {"product_code": row["product_code"], "score": hits[0]["score"], "match": hits[0]["match"]}
-    res["data_source"] = str(src.name)
     return _dumps(res)
+
+
+_TOKEN_STRIP_CHARS = " \t\r\n[](){}<>\"'“”‘’「」【】,，;；、"
+
+
+def _clean_product_token(value) -> str:
+    """Trim whitespace/quotes/brackets small models wrap around list items."""
+    s = str(value or "").strip()
+    changed = True
+    while changed and s:
+        changed = False
+        ns = s.strip(_TOKEN_STRIP_CHARS)
+        if ns != s:
+            s, changed = ns, True
+    return s
+
+
+def _coerce_product_list(products) -> list[str]:
+    """Accept list / JSON-array string / comma-separated string / list of dicts."""
+    if isinstance(products, str):
+        raw = products.strip()
+        if raw.startswith("[") and raw.endswith("]"):
+            try:
+                parsed = json.loads(raw)
+            except Exception:  # noqa: BLE001 - e.g. [2301, 2302] is not valid JSON
+                parsed = None
+            if isinstance(parsed, list):
+                products = parsed
+        if isinstance(products, str):
+            raw = (
+                products.replace("\n", ",")
+                .replace("，", ",")
+                .replace("；", ",")
+                .replace(";", ",")
+                .replace("、", ",")
+            )
+            products = raw.split(",")
+    if isinstance(products, (list, tuple)):
+        items = []
+        for x in products:
+            if isinstance(x, dict):
+                x = x.get("code") or x.get("product_code") or x.get("name") or x.get("product_name") or ""
+            tok = _clean_product_token(x)
+            if tok:
+                items.append(tok)
+        return items
+    tok = _clean_product_token(products)
+    return [tok] if tok else []
+
+
+@server.tool()
+def compare_holdings(products: Any, held_days: int | None = None, amount_cny: float | None = None, limit: int = 3) -> str:
+    """Compare 1/3/6/12-month returns of 1..8 products the user sent (screenshots / codes / names) against rule-based alternatives.
+
+    Use this instead of calling advise_holding repeatedly when the user gives several products (e.g. multiple screenshots).
+    products: list of product codes or names (strings); a comma/newline separated string is also accepted.
+      Small local models sometimes send bare numbers like [2301222149, 2301252832] — those are accepted and coerced to strings.
+    held_days: optional, only pass when the user or screenshot gives it; DO NOT guess the user's real holding period.
+    Returns JSON groups; the chat server renders the comparison table natively — do NOT write a markdown/pipe table yourself.
+    Products are only what the user provided in this turn; the tool never reads the user's portfolio.
+    """
+    items = _coerce_product_list(products)
+    # de-dup while keeping order
+    items = list(dict.fromkeys(items))[:8]
+    if not items:
+        return _dumps({"error": "products 不能为空，请传入截图识别到的产品代码或名称"})
+    try:
+        days = 0 if held_days is None else int(held_days)
+        if days < 0:
+            raise ValueError
+    except Exception:
+        return _dumps({"error": "held_days must be a non-negative integer or omitted"})
+    try:
+        limit = max(1, min(int(limit), 5))
+    except Exception:
+        limit = 3
+    rules = default_rules()
+    disclaimer = rules.get("disclaimer") or DISCLAIMER
+    home = data_home()
+    try:
+        products, src = _load_wealth_pool(home)
+    except Exception as e:  # noqa: BLE001
+        return _dumps({"error": f"cannot load wealth products: {e}"})
+    spdb, spdb_src = _load_spdb_pool(home)
+    cache = xingyin.load_price_cache(home)
+    xy_codes = _xingyin_codes(products)
+
+    groups: list[dict] = []
+    seen_keys: set[str] = set()
+    as_of_candidates: list[str] = []
+    for q in items:
+        resolved = _resolve_with_pools(q, products, spdb)
+        kind = resolved["kind"]
+        if kind == "none":
+            groups.append(
+                {
+                    "query": q,
+                    "matched": False,
+                    "product": None,
+                    "alternatives": [],
+                    "missing": f"未收录：本地银行理财货架（兴银理财官网 / 浦发银行代销）没有找到「{q}」",
+                }
+            )
+            continue
+        if kind == "need_confirm":
+            groups.append({"query": q, "matched": False, "product": None, "alternatives": [], "need_confirm": resolved["candidates"], "missing": "匹配到多个相近产品，请提供准确代码"})
+            continue
+
+        listing = None
+        if kind == "xingyin":
+            row = resolved["row"]
+            res = _advise_row(row, products, days, home, cache, xy_codes)
+            product_view = dict(res.get("product") or {})
+            product_view["channel"] = row.get("channel") or product_view.get("channel") or ""
+            product_view["issuer"] = row.get("issuer") or ""
+            product_view["match_note"] = ""
+            dedupe = f"xy:{product_view.get('product_code') or q}"
+        else:
+            srow = resolved["row"]
+            listing = dict(srow)
+            xy_row = resolved["xingyin_row"]
+            link = resolved.get("link") or {}
+            if xy_row is None:
+                product_view = {
+                    "product_code": srow.get("product_code"),
+                    "product_name": srow.get("product_name"),
+                    "risk_level": srow.get("risk_level"),
+                    "product_type": srow.get("product_type"),
+                    "term": srow.get("term_desc"),
+                    "term_days": srow.get("term_days"),
+                    "purchase_status": srow.get("purchase_status"),
+                    "channel": srow.get("channel"),
+                    "issuer": srow.get("manager"),
+                    "as_of": srow.get("as_of"),
+                    "ret_1m": None,
+                    "ret_3m": None,
+                    "ret_6m": None,
+                    "ret_12m": None,
+                    "rate_value": srow.get("rate_value"),
+                    "rate_basis": srow.get("rate_basis"),
+                    "matched_xingyin_code": "",
+                    "match_note": "浦发代销货架未匹配到兴银理财官网同款份额，缺 1/3/6/12 月阶段收益",
+                }
+                res = None
+                dedupe = f"spdb:{srow.get('product_code') or q}"
+            else:
+                res = _advise_row(xy_row, products, days, home, cache, xy_codes)
+                product_view = dict(res.get("product") or {})
+                product_view.update(
+                    {
+                        "product_code": srow.get("product_code"),
+                        "product_name": srow.get("product_name"),
+                        "risk_level": srow.get("risk_level") or product_view.get("risk_level"),
+                        "product_type": srow.get("product_type") or product_view.get("product_type"),
+                        "term": srow.get("term_desc") or product_view.get("term"),
+                        "term_days": srow.get("term_days") if srow.get("term_days") is not None else product_view.get("term_days"),
+                        "purchase_status": srow.get("purchase_status") or product_view.get("purchase_status"),
+                        "channel": srow.get("channel") or product_view.get("channel"),
+                        "issuer": srow.get("manager") or "",
+                        "as_of": srow.get("as_of") or product_view.get("as_of"),
+                        "matched_xingyin_code": link.get("xingyin_code"),
+                        "match_note": f"对应兴银理财官网 {link.get('xingyin_code')}（{link.get('short_name') or ''}，{link.get('match')}）",
+                        "rate_value": srow.get("rate_value"),
+                        "rate_basis": srow.get("rate_basis"),
+                    }
+                )
+                dedupe = f"xy:{link.get('xingyin_code') or srow.get('product_code') or q}"
+        if dedupe in seen_keys:
+            continue
+        seen_keys.add(dedupe)
+        if product_view.get("as_of"):
+            as_of_candidates.append(str(product_view["as_of"])[:10])
+
+        alts = []
+        missing_note = ""
+        if res is not None:
+            alts = list(res.get("alternatives") or [])[:limit]
+            if not alts:
+                missing_note = "没有找到满足阈值（同风险同期限、收益更高且开放申购）的替代候选"
+        else:
+            missing_note = "浦发代销货架未匹配到兴银理财官网同款份额，缺阶段收益、未做同类比较"
+        if not product_view.get("ret_1m") and not product_view.get("ret_3m"):
+            missing_note = (missing_note + "；" if missing_note else "") + "该产品的 1/3/6/12 月阶段收益暂缺，表中显示 —"
+
+        group = {
+            "query": q,
+            "matched": True,
+            "held_days_known": held_days is not None,
+            "held_days": days,
+            "product": product_view,
+            "alternatives": [
+                {
+                    k: a.get(k)
+                    for k in (
+                        "product_code",
+                        "product_name",
+                        "short_name",
+                        "risk_level",
+                        "tenor_group",
+                        "term",
+                        "purchase_status",
+                        "ret_1m",
+                        "ret_3m",
+                        "ret_6m",
+                        "ret_12m",
+                        "management_fee",
+                        "sales_fee",
+                        "redemption_fee",
+                        "channel",
+                    )
+                }
+                for a in alts
+            ],
+            "peer_stats": (res or {}).get("peer_stats"),
+            "action": (res or {}).get("action"),
+            "action_label": (res or {}).get("action_label"),
+            "notes": list((res or {}).get("notes") or []),
+            "missing": missing_note,
+        }
+        groups.append(group)
+
+    if not groups:
+        return _dumps({"error": "没有可比较的产品"})
+    as_of = max(as_of_candidates) if as_of_candidates else ""
+    return _dumps(
+        {
+            "as_of": as_of,
+            "held_days_known": held_days is not None,
+            "groups": groups,
+            "disclaimer": disclaimer,
+            "scope_note": "对比对象仅来自本次用户提供的产品；工具不读取、也不假设用户的实际持仓。",
+        }
+    )
 
 
 def main(argv=None):
