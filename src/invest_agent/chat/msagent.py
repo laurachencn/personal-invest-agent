@@ -60,6 +60,18 @@ class _QueueSink:
                 text = getattr(event, "text", "") or ""
                 if text:
                     self.queue.put_nowait({"type": "delta", "text": text})
+            elif et == "turn_completed":
+                # one TurnCompleted per LLM step; the engine sums them into the
+                # turn's `usage` block (0 when the provider reports no usage)
+                usage = getattr(event, "usage", None)
+                if usage is not None:
+                    self.queue.put_nowait(
+                        {
+                            "type": "usage",
+                            "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                            "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+                        }
+                    )
         except Exception:  # noqa: BLE001 - a bad event must never crash the agent task
             log.exception("failed to forward ms-agent event %r", et)
 

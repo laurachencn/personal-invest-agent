@@ -1,6 +1,6 @@
 # 03 · 对话 Agent（P1「问一问」）
 
-> 版本：v0.5.1（P1 第一步 + U-C1 截图摄入）· 状态：**demo 可跑，review 通过后开 PR #2**
+> 版本：v0.5.2（P1 + U-C1 截图摄入 + SSE 心跳 + 本地观测面板）· 状态：**PR #2 已合入 main；本轮增量为 PR #3**
 > 范围：Web 网页 + 微信小程序新增「问一问」tab，接本地 `chat-server`，由 ms-agent 驱动本地 Ollama 7B/8B 模型，**只通过只读 MCP 工具**读取本地快照数据后回答。输入通道：**文字**（主路径）+ **产品截图**（本机 macOS Vision OCR → 摘要回显 → 随消息发送）；语音在 `docs/design/chat-ux-mock.html` 有设计稿，代码属 P1.1。
 > 设计图：`docs/design/chat-architecture.{svg,png}`（架构 + 数据流）、`chat-user-flow.{svg,png}`（用户流程）、`chat-ux-mock.html` + `chat-ux-{mock,web,mp}.png`（Web / 小程序 UX mock）。
 > 边界：仅本地 demo，不上架、不接交易下单、不构成投资建议；不新增任何外部数据源；仓库内全部为合成样例数据，真实持仓/真实 AppID 不入库。
@@ -52,11 +52,14 @@
 | 10 | 小程序纯函数模块（Node 可测，不依赖 `wx.*`） | ✅ | `apps/miniprogram/utils/chat.js` |
 | 11 | U-C1 截图摄入：`intake.py`（base64 校验 ≤4 MB、png/jpg/jpeg/bmp/heic/tif、临时文件即删、本地 Vision OCR、截断 1500 字、字段提示）+ `attachment_text` 入 `chat` 消息、`[OCR 结构化字段]` 注入 | ✅ | `src/invest_agent/chat/intake.py`、`engine.py`、`server.py` |
 | 12 | 设计图与 UX mock：架构+数据流、用户流程、Web/小程序 mock 与语音状态 E 设计稿 | ✅ | `docs/design/`（见第 3.1 节） |
-| 13 | 评价/测试：pytest + node:test 全绿 | ✅ 150 passed（含 36 个 chat 服务/引擎/截图用例、15 个 MCP 用例、3 个端到端静态检查 + 11 个 node:test 子用例） | 见第 7 节命令 |
+| 13 | 评价/测试：pytest + node:test 全绿 | ✅ 157 passed（含 43 个 chat 服务/引擎/截图/心跳/观测用例、15 个 MCP 用例、3 个端到端静态检查 + 11 个 node:test 子用例） | 见第 7 节命令 |
 | 14 | 真实端到端验证（真模型 + 真 MCP + 真快照，SSE 流式 + 真实截图 OCR） | ✅ 见第 6.3 节 | 手动 / `curl -N` |
 | 15 | 文档：README、CHANGELOG 0.5.1、本文件 | ✅ | 仓库根目录 + `docs/` |
 | 16 | CI：GitHub Actions（pytest + demo smoke），随本分支一起提交 | ✅ | `.github/workflows/ci.yml` |
-| 17 | 第二个 PR（`p1/chat → main`） | ✅ 随本轮推送创建 | GitHub PR #2 |
+| 17 | 第二个 PR（`p1/chat → main`） | ✅ 已 merge | GitHub PR #2 |
+| 18 | SSE 心跳：模型静默时每 5 s 发 `: ping` 注释帧（修 iOS 微信真机 `request:fail interrupted`） | ✅ 实测静默期收到 3 次 ping | `server.py` `stream_with_heartbeat` |
+| 19 | 本地观测：每轮指标（耗时 / 首字 / 工具 / Token / 错误码；不含问答原文）→ `GET /api/metrics` + `GET /metrics` 面板 + `logs/chat_turns.jsonl` | ✅ 实测一轮：52.5 s / 首字 19.6 s / `get_gaps` ok / 5738+439 tokens | `telemetry.py`、`apps/web/metrics.html` |
+| 20 | 第三个 PR（`p1/obs → main`） | ✅ 随本轮推送创建 | GitHub PR #3 |
 
 ---
 
@@ -125,11 +128,13 @@ POST /api/screenshot (image_base64, filename?) → 本地 OCR 文本 + 字段提
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/` | 返回 Web 单文件页（优先 `<data_dir>/index.html`，否则 `apps/web/index.html`） |
-| `GET` | `/api/health` | `{ok, service, backend{backend,model,config,data_home,tools}, snapshot{ready,as_of,mode,has_ranking,has_advice,disclaimer}, limits{max_message_chars,max_attachment_chars,timeout_s,history_turns}, features{screenshot_ocr,screenshot_max_bytes}}` |
+| `GET` | `/api/health` | `{ok, service, backend{backend,model,config,data_home,tools}, snapshot{ready,as_of,mode,has_ranking,has_advice,disclaimer}, limits{max_message_chars,max_attachment_chars,timeout_s,history_turns}, features{screenshot_ocr,screenshot_max_bytes,sse_heartbeat_s,metrics_endpoint}}` |
 | `GET` | `/api/suggestions` | `{suggestions[], snapshot{...}}`；按快照生成，最多 5 条，**不含真实金额** |
 | `POST` | `/api/chat` | body `{message, session_id?, stream?, attachment_text?}`；`message` 为空时必须带 `attachment_text`；`stream` 缺省时按 `Accept: text/event-stream` 决定 |
 | `POST` | `/api/screenshot` | body `{image_base64, filename?}` → `{ok:true, text, chars, truncated, held_days, amount_cny, code_hint}`；本地 OCR，不返回图片、不落盘 |
 | `DELETE` | `/api/session/{session_id}` | 清空该会话历史，`{ok:true, session_id}` |
+| `GET` | `/api/metrics` | `?limit=40` → `{ok, summary{turns,latency_ms,first_token_ms,tools,errors,tokens,reply_chars,models,timeline}, records[]}`；**不含问题/回答原文** |
+| `GET` | `/metrics` | 本地观测面板（`apps/web/metrics.html`，每 3 s 拉 `/api/metrics`） |
 
 ### 4.2 SSE 事件序列（`stream: true`，`Content-Type: text/event-stream`）
 
@@ -145,6 +150,10 @@ POST /api/screenshot (image_base64, filename?) → 本地 OCR 文本 + 字段提
 ```
 
 失败时以 `{"type":"error","code":"...","message":"..."}` 结束，不发送 `done`，且**本轮不写入会话历史**。
+
+`done` 里另有 `usage: {prompt_tokens, completion_tokens}`（后端按 LLM 步累加，Ollama 流式下实测非零；无用量时为 0）。
+
+**心跳帧**：服务端在两次事件之间若静默超过 `HEARTBEAT_S = 5` 秒，会插入 `: ping\n\n`（SSE 注释，不是 `data:`）。两端解析器只取 `data:` 行，注释块自动忽略；作用是让长静默的 chunked 响应持续有字节流动，避免 iOS 微信在模型思考期（实测最长静默 42 s）把连接掐掉并报 `request:fail interrupted`。
 
 `code` 取值与 HTTP 映射（非流式 JSON）：
 
@@ -201,6 +210,14 @@ POST /api/screenshot (image_base64, filename?) → 本地 OCR 文本 + 字段提
 4. **提示词配合**（`agent.yaml` 规则 8/9）：遇到 OCR 标记必须直接调用 `advise_holding(product=product_code 或产品名, held_days=held_days, amount_cny=amount_cny)`，开头写「识别到：产品名(代码)｜持有 N 天｜金额」，数字只能来自 OCR，不得编造；工具返回 `error`/`need_confirm` 或空结果时照实说明，不要套模板占位符。
 5. **`advise_holding` 在 live data-dir 的兼容**：`local/live_demo` 只有 `snapshot.json` 不含 `wealth_xingyin.csv`；`mcp_server` 在 `meta.mode == "live"` 且 data-dir 无产品池时回退到仓库 `local/wealth_xingyin.csv`，非 live 仍回退合成样例，避免误用真实数据。
 6. **实测**（`local/live_demo`，`llama3.1:8b`，`fixtures/screenshot_switch_sample.png`）：`/api/screenshot` 返回 `code_hint=9K90055W, held_days=60, amount_cny=30000.0, chars≈159`；随后 `/api/chat`（仅 `attachment_text`，不写 `message`）调用 `advise_holding`（ok）并输出「识别到：兴银理财稳添利双周盈5号…｜持有 60 天｜金额 30,000.00元」+ 结论/理由/同类对比/替代候选/声明，耗时约 83 秒。已知小模型瑕疵：替代候选会把工具返回的多个列表字段拼成一行（数值正确但可读性差），属 7B 能力边界，记录在限制里。
+
+### 5.5 心跳与观测（v0.5.2）
+
+1. **为什么加心跳**：真机实测（iPhone 微信，`preview` 版，HTTP 局域网）点「我的组合有哪些档位缺口？」时，已收到 `start` 与 `get_gaps` 工具 chip，随后报 `request:fail interrupted`。Mac 侧同请求复现：`start` 0.05 s、`tool` 11.7 s、**首个 delta 53.6 s ⇒ 41.9 s 零字节静默**；服务端此时既没完成也没报错，是客户端/传输层掐断。修法：`stream_with_heartbeat` 用「生产者任务 + 队列 + 5 s 超时」在静默期吐出 `: ping` 注释帧。不改变事件契约（`data:` 帧不变），两端解析器本来就忽略注释。小程序 `networkHint` 同时把 `interrupted/timeout` 文案改成「连接被中断，请保持前台/屏幕常亮后重试」。
+2. **为什么加观测**（`telemetry.py`）：每轮 `instrument_turn` 包一层，记录 `status(done|error|cancelled)`、`error_code`、`elapsed_ms`、`first_event_ms`、`first_token_ms`、`tool_calls[{name, ok, ms}]`、`reply_chars`、`prompt/completion_tokens`、`model`、`stream`、`message_chars`、`has_attachment`；**不记录问题和回答文本**。客户端断开（`GeneratorExit`）记 `cancelled`，用来统计真机断流率。
+3. **存储**：进程内环形 500 条 + 追加 `<data_dir>/logs/chat_turns.jsonl`（重启后从文件回填，路径 `local/live_demo/logs/` 已在 `.gitignore` 的 `local/` 下）。`/api/metrics` 汇总：`turns`（total/done/error/cancelled/success_rate）、`latency_ms`（p50/p90/p95/max）、`first_token_ms`、`tools{by_name}`、`errors`、`tokens`、`models`、`timeline`（30 个 60 s 桶）。
+4. **面板**：`apps/web/metrics.html`（`GET /metrics`）——6 张 KPI 卡、30 桶柱状图（失败段红色）、错误码分布、模型 chips、工具成功率条形、最近 40 轮表（时间/会话/状态/耗时/首字/工具/回复字数/Token/模型）；3 s 自动刷新，标签页隐藏时暂停。研究台「问一问」底部有「服务观测 →」入口（`file://` 下也会指向 `http://127.0.0.1:8787/metrics`）。截图：`docs/design/metrics-dashboard.png`。
+5. **关于 ms-agent 自带能力**：`ms-agent` 自带的 `ms-agent ui`（`ms_agent/webui`，已随 wheel 安装）是**通用对话工作台**（项目/会话/工具调用/模型配置，需 `[webui]` 扩展 + Node ≥ 22.22 + pnpm 首次联网装前端依赖），不是指标面板；它另有 `--emit-events <file>` 把 `AgentEvent`（`turn_started`/`tool_call_*`/`content_delta`/`turn_completed{usage}`，即我们 `msagent.py` 的 event sink 同一套契约）写成 JSONL，`SessionLog` 落 `~/.ms_agent/projects/`（本项目已设 `session_log.enabled: false` 关掉）。所以**没另起 `ms-agent ui`**：我们的场景要的是「本地 7B、几条指标、离线可看」，用 200 行 `telemetry.py` + 单文件面板更轻；`usage` 正是从 `turn_completed` 取到并透出的。
 
 ---
 
@@ -288,7 +305,7 @@ curl -s -X POST http://127.0.0.1:8787/api/chat -H 'Content-Type: application/jso
 ## 7. 测试
 
 ```bash
-# 全量：150 tests（含 node:test 子进程；无 node 时对应 3 个用例 skip）
+# 全量：157 tests（含 node:test 子进程；无 node 时对应 3 个用例 skip）
 TMPDIR=$(mktemp -d) .venv/bin/python -m pytest -q
 
 # 只跑对话相关
@@ -298,7 +315,7 @@ node --test tests/js/chat_utils.test.mjs
 
 | 测试文件 | 覆盖 |
 |---|---|
-| `tests/test_chat.py`（36） | 原 25 项（`validate_message`/`sanitize_session_id`/`friendly_tool_name`/`sse_encode`；`SessionStore` 裁剪与淘汰；`ChatEngine` 历史透传、工具 start/done 失败标记、后端 error 不入历史、empty/timeout 归类、建议问题随快照变化；HTTP：health/suggestions/SSE 序列/非流式/DELETE/400 参数/502 upstream/503 busy/504 timeout/非法 session_id 替换/`GET /` 返回页面）+ 截图：`validate_attachment`/`compose_user_message`（默认提问、OCR 标记、结构化字段注入）、`ChatEngine` 带附件轮次、health `features/limits`、`/api/chat` 带附件与 400 校验、`/api/screenshot` 成功/截断/空文本/OCR 不可用（503）/4 MB 超限（413）/非法 base64/后缀（400） |
+| `tests/test_chat.py`（43） | 原 25 项（`validate_message`/`sanitize_session_id`/`friendly_tool_name`/`sse_encode`；`SessionStore` 裁剪与淘汰；`ChatEngine` 历史透传、工具 start/done 失败标记、后端 error 不入历史、empty/timeout 归类、建议问题随快照变化；HTTP：health/suggestions/SSE 序列/非流式/DELETE/400 参数/502 upstream/503 busy/504 timeout/非法 session_id 替换/`GET /` 返回页面）+ 截图：`validate_attachment`/`compose_user_message`（默认提问、OCR 标记、结构化字段注入）、`ChatEngine` 带附件轮次、health `features/limits`、`/api/chat` 带附件与 400 校验、`/api/screenshot` 成功/截断/空文本/OCR 不可用（503）/4 MB 超限（413）/非法 base64/后缀（400）+ 心跳（静默期出现 `: ping` 且事件序列不变、`stream_with_heartbeat` 单测）+ 观测（`/api/metrics` 成功/失败轮次、工具/Token 统计、不含原文、`limit`、`instrument_turn` 断开记 `cancelled`、`Telemetry` JSONL 往返与百分位、`/metrics` 页面与缺失降级、`usage` 累加） |
 | `tests/test_mcp.py`（15） | 原 6 工具 + `get_holding_advice` 过滤与空结果 + `get_wealth_ranking` 的 top/limit 边界/`ignored_filters`/`by_tenor`/channel `boards`/tenor `sections`/无 ranking 报错/无 advice 报错/去空字段 |
 | `tests/test_miniprogram_chat.py`（3） | 用 `node --test` 跑 JS 单测；检查 WXML/JS/WXSS 的「问一问」绑定、`enableChunked`/`onChunkReceived`、`/api/chat`、`/api/suggestions`、`/api/screenshot`、`wx.chooseMedia`、`attachment_text`、`chatAttach`；`node --check` 4 个 JS 文件 |
 | `tests/js/chat_utils.test.mjs`（11 node:test 子用例） | session id 生成；SSE 解析（跨 chunk、CRLF、多行 data、坏帧、注释）；增量 UTF-8 解码（中文跨字节、flush 悬挂字节）；`applyChatEvent` 全事件链与不可变性；初始状态；`buildChatPayload` 仅在有附件时带 `attachment_text`；`screenshotSummary` 摘要格式 |
@@ -313,7 +330,7 @@ node --test tests/js/chat_utils.test.mjs
 
 - 回答只来自本地快照 + 只读工具；快照过期或缺失时，`/api/health` 的 `snapshot.ready` 为 false，提示词要求模型不得编造数据。
 - 所有排名类回答必须带「安全系数按个人规则评分，不是官方评级」；所有回答带固定免责声明。
-- 不记录、不上传对话内容；无遥测；无外部 API 调用（除本机 Ollama）。
+- 不记录、不上传对话内容：问题与回答原文不落盘、不外发；仅**本地指标**（耗时/工具/Token/状态码等元数据，无原文）写 `logs/chat_turns.jsonl` 供 `/metrics` 面板查看。除本机 Ollama 外无外部调用。
 - `chat-server` 无鉴权，**只监听 127.0.0.1**；`--host 0.0.0.0` 仅限可信局域网且页面/README 有警示。
 
 **已知限制**
@@ -326,6 +343,7 @@ node --test tests/js/chat_utils.test.mjs
 - 撤回/中断（客户端断开）：服务端取消生成、不写历史、释放锁；没有「停止生成」按钮（刷新即断）。
 - 截图 OCR 仅 macOS（Vision 框架）；非 macOS 返回 `ocr_unavailable`，可用文字输入。截图回显为只读摘要卡（可移除，不可在卡片内改字）；7B 模型在「替代候选」一段可能把工具返回的多个列表字段拼成一行，数字正确但可读性差（属模型能力，非数据错误）。
 - 语音（录音 + 本机 ASR、或微信语音转文字）未实现，仅 `chat-ux-mock.html` 状态 E 有设计稿；一期语音 = 用户自行用系统听写把文字打进输入框。
+- 观测：单进程内存 + 每 data-dir 一个 JSONL，环形 500 条；不支持多 worker 聚合、无外部存储/告警；真实手机若切后台或锁屏，iOS 仍会断开请求（记 `cancelled`）。
 
 **后续（P1 剩余 / P2，按优先级）**
 
@@ -341,10 +359,10 @@ node --test tests/js/chat_utils.test.mjs
 
 - 设计/清单：本文件第 1–5 节
 - 设计图与 UX mock：`docs/design/`（`chat-architecture.{svg,png}`、`chat-user-flow.{svg,png}`、`chat-ux-mock.html` + `chat-ux-{mock,web,mp}.png`）
-- 后端：`src/invest_agent/chat/{engine,msagent,server,intake}.py`、`src/invest_agent/cli.py`、`src/invest_agent/mcp_server.py`、`agent.yaml`
-- 前端：`apps/web/template.html`（及重生成的 `apps/web/index.html`）、`apps/miniprogram/{config.js,utils/chat.js,pages/index/index.{js,wxml,wxss}}`
+- 后端：`src/invest_agent/chat/{engine,msagent,server,intake,telemetry}.py`、`src/invest_agent/cli.py`、`src/invest_agent/mcp_server.py`、`agent.yaml`
+- 前端：`apps/web/template.html`（及重生成的 `apps/web/index.html`）、`apps/web/metrics.html`（观测面板）、`apps/miniprogram/{config.js,utils/chat.js,pages/index/index.{js,wxml,wxss}}`
 - 测试：`tests/test_chat.py`、`tests/test_mcp.py`、`tests/test_miniprogram_chat.py`、`tests/js/chat_utils.test.mjs`
 - CI：`.github/workflows/ci.yml`（随 PR #2 进 main）
-- 一句话运行：`.venv/bin/invest-agent chat-server --data-dir local/live_demo` → `http://127.0.0.1:8787/`
+- 一句话运行：`.venv/bin/invest-agent chat-server --data-dir local/live_demo` → `http://127.0.0.1:8787/`（观测页 `/metrics`）
 
-> 第二个 PR（`p1/chat → main`：CI workflow + P1「问一问」+ U-C1 截图摄入 + 设计图）已在本轮创建；CI 结果见 PR。
+> PR #2 已 merge；PR #3（`p1/obs → main`：SSE 心跳 + 观测面板）见 GitHub。

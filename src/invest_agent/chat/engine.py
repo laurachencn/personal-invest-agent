@@ -263,6 +263,7 @@ class ChatEngine:
         history = self.store.history(session_id)
         tool_entries: list[dict[str, Any]] = []
         chunks: list[str] = []
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
         err: dict[str, str] | None = None
 
         yield {"type": "start", "session_id": session_id}
@@ -297,6 +298,10 @@ class ChatEngine:
                         if text:
                             chunks.append(text)
                             yield {"type": "delta", "text": text}
+                    elif kind == "usage":
+                        # per-LLM-step token accounting from the backend (optional)
+                        usage["prompt_tokens"] += int(raw.get("prompt_tokens") or 0)
+                        usage["completion_tokens"] += int(raw.get("completion_tokens") or 0)
                     elif kind == "error":
                         err = {"code": str(raw.get("code") or "upstream"), "message": str(raw.get("message") or "Agent 运行失败")}
                         break
@@ -325,4 +330,5 @@ class ChatEngine:
             "reply": reply,
             "tools": tool_entries,
             "meta": self.meta(),
+            "usage": usage,
         }

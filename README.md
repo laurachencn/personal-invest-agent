@@ -6,11 +6,14 @@
 
 ---
 
-## 当前状态：PR #2 已开，P1「问一问」对话 Agent + U-C1 截图摄入（v0.5.1，待 merge）
+## 当前状态：P1「问一问」已合入 main（PR #2）；v0.5.2 增量（心跳 + 观测面板）在 PR #3
 
-P0（v0.1–0.4）已完成并合入 main（PR #1）：U1 穿透体检 + 四渠道货架安全系数排名 + 换仓建议双端 + 小程序体验版。P1（v0.5.0–0.5.1，分支 `p1/chat`，**PR #2**）在 Web 与小程序各新增第 6 个 tab「问一问」：本地 `chat-server`（Starlette SSE）+ ms-agent 驱动本地 Ollama，模型只通过 9 个只读 MCP 工具读快照回答。
+P0（v0.1–0.4）已完成并合入 main（PR #1）：U1 穿透体检 + 四渠道货架安全系数排名 + 换仓建议双端 + 小程序体验版。P1（v0.5.0–0.5.2）在 Web 与小程序各新增第 6 个 tab「问一问」：本地 `chat-server`（Starlette SSE）+ ms-agent 驱动本地 Ollama，模型只通过 9 个只读 MCP 工具读快照回答。
+
+- **v0.5.2 增量（分支 `p1/obs`，PR #3）**：SSE 心跳（模型静默时每 5 s 发 `: ping`，修真机 `request:fail interrupted`）+ 本地观测面板 `GET /metrics` / `GET /api/metrics`（每轮耗时、首字、工具、Token、错误码，不含原文）。
 
 - **文字输入**（主路径）+ **产品截图摄入（U-C1）**：截图在本机 macOS Vision OCR 后回显摘要（代码 / 持有天数 / 金额），确认后随消息发送；图片不落盘、不上传。语音为 P1.1 设计稿，未实现。
+- **服务观测**：`chat-server` 启动后打开 `http://127.0.0.1:8787/metrics`（研究台「问一问」底部「服务观测 →」同入口），看轮次/成功率/延迟 P50·P95/首字/工具/Token/错误码与最近 40 轮。
 - 规格、delivery checklist、wire protocol、运行与限制见 **[`docs/03-CHAT-AGENT.md`](docs/03-CHAT-AGENT.md)**。
 - 设计图与 UX mock：`docs/design/chat-architecture.{svg,png}`（架构 + 数据流）、`chat-user-flow.{svg,png}`（用户流程）、`chat-ux-mock.html` + `chat-ux-{mock,web,mp}.png`（Web / 小程序 mock）。
 
@@ -174,11 +177,12 @@ OPENAI_API_KEY=ollama .venv/bin/ms-agent run --config agent.yaml --query "..."
 
 ## GitHub 与微信小程序（当前状态）
 
-### 1) GitHub：PR #1 已合并；P1 已推 `p1/chat` 并开 PR #2（CI 通过）
+### 1) GitHub：PR #1、PR #2 已合并；v0.5.2 在 PR #3
 
 - `main` 已包含 P0 全部代码（PR #1 合并，merge commit `ad6b28f`）。
 - `gh` 认证已修好：`~/.zshrc` 里的 `GITHUB_TOKEN` 改为 `GITHUB_TOKEN_DISABLED`（旧值保留可回滚），重新 `gh auth login --web --scopes workflow`，token 存 keyring（含 `workflow` scope）。**新开终端或 `source ~/.zshrc` 后** `gh auth status` 应显示 `workflow`。
-- 分支 **`p1/chat`** 已推送并开 **PR #2 → main**：https://github.com/laurachencn/personal-invest-agent/pull/2 （3 个提交：CI workflow、v0.5.0 问一问、v0.5.1 截图摄入 + 设计图；CI `test` 已通过）。
+- **PR #2 → main** 已合并：https://github.com/laurachencn/personal-invest-agent/pull/2 （CI workflow、v0.5.0 问一问、v0.5.1 截图摄入 + 设计图、README）。
+- 分支 **`p1/obs`**：v0.5.2 SSE 心跳 + 观测面板，见 **PR #3**。
 - PR 合并后 CI workflow 进 main，后续 push 到 main 也会自动跑 pytest + `invest-agent demo` smoke。
 
 ### 2) 微信小程序：体验版（发给朋友玩）
@@ -209,7 +213,7 @@ OPENAI_API_KEY=ollama .venv/bin/ms-agent run --config agent.yaml --query "..."
 9. **安全系数是个人规则、不是官方评级**：四部分加权（档位质量分 + 发行机构层级 + 产品类型 + 期限流动性）由本仓库自定义，仅用于把公开货架排成可比较的顺序；不预测是否保本或实际亏损概率。
 10. **四渠道收益口径不统一**：只有兴银官网提供近1年区间收益；浦发的收益率字段口径混杂（成立以来/近1月/近3月/近半年/近1年/近七日年化/业绩基准），只原样展示、不参与排序；兴业代销货架不含收益，发行机构 58% 由名称回填、其余按 U 档（+0）；中银理财货架无收益、类型覆盖 68%、期限覆盖 91%（均按公开页面/接口可得信息保守计分）。跨渠道「综合推荐」= 每个渠道各取安全系数最优 1 只并列展示，不是跨渠道收益对比。
 11. **期限档来自渠道给出的期限描述**：浦发 `1-3个月 / 3-6个月 / 6-12个月 / 12个月以上 / 1个月以下 / 随时申赎`，兴业 `最短N天 / 期限N天 / 周期N天 / 随时申赎`，中银从产品名解析（`N天` / `N个月` / `N年` / `日开/日计划`）；区间取上限、`N个月以上` 记 N×30+30 天（保守上限）；描述缺失或无法识别时归入「未知」档，不强行猜测。
-12. **「问一问」对话（P1，v0.5.1）**：本地 7B/8B 模型 CPU 上单轮 30–110 秒（超时 150 秒）；工具调用靠提示词对齐，7B 偶有漏工具或啰嗦；服务默认单 worker + 全局锁（同时只有一条生成，等锁 45 秒超 503）；会话历史在内存（≤64 会话 × 6 轮），重启即清空；`chat-server` **无鉴权、默认仅监听 127.0.0.1**，`--host 0.0.0.0` 仅限可信局域网；小程序真机需同局域网 + 关闭合法域名校验（明文 HTTP，正式环境需 HTTPS 域名）。**截图摄入**：仅 macOS 可 OCR（非 macOS 返回 `ocr_unavailable`，改用文字输入）；图片仅写临时文件、OCR 后即删，不落盘不上传；截图回显为只读摘要卡（可移除，不可改字）；7B 的「替代候选」段落可能把工具返回的多个列表字段拼成一行（数字正确、可读性差）。语音为 P1.1 设计稿，未实现。详见 `docs/03-CHAT-AGENT.md`。
+12. **「问一问」对话（P1，v0.5.2）**：本地 7B/8B 模型 CPU 上单轮 30–110 秒（超时 150 秒）；工具调用靠提示词对齐，7B 偶有漏工具或啰嗦；服务默认单 worker + 全局锁（同时只有一条生成，等锁 45 秒超 503）；会话历史在内存（≤64 会话 × 6 轮），重启即清空；`chat-server` **无鉴权、默认仅监听 127.0.0.1**，`--host 0.0.0.0` 仅限可信局域网；小程序真机需同局域网 + 关闭合法域名校验（明文 HTTP，正式环境需 HTTPS 域名）。**截图摄入**：仅 macOS 可 OCR（非 macOS 返回 `ocr_unavailable`，改用文字输入）；图片仅写临时文件、OCR 后即删，不落盘不上传；截图回显为只读摘要卡（可移除，不可改字）；7B 的「替代候选」段落可能把工具返回的多个列表字段拼成一行（数字正确、可读性差）。语音为 P1.1 设计稿，未实现。**真机连接**：iOS 微信对长静默的 chunked 响应会掐断（`request:fail interrupted`），服务端因此每 5 s 发 `: ping` 心跳；手机切后台/锁屏仍会断开（观测面板记为 `cancelled`）。**观测**：每轮指标写 `logs/chat_turns.jsonl`（不含问答原文），`/metrics` 面板查看；未接入外部 APM/OTel，单进程环形 500 条。详见 `docs/03-CHAT-AGENT.md`。
 
 ## 目录结构
 
@@ -223,7 +227,8 @@ src/invest_agent/
   mcp_server.py             MCP Server：9 个只读工具，供 ms-agent 调用
   chat/engine.py            对话引擎（会话历史、超时、事件归一化、错误归类、建议问题；框架无关）
   chat/msagent.py           ms-agent 进程内后端（AgentLoader + event sink；关闭 session_log；透传 --data-dir）
-  chat/server.py            Starlette HTTP + SSE 服务（/api/chat /api/screenshot /api/suggestions /api/health /api/session/{id} /）
+  chat/server.py            Starlette HTTP + SSE 服务（/api/chat /api/screenshot /api/suggestions /api/metrics /api/health /api/session/{id} /metrics /）
+  chat/telemetry.py         每轮指标（耗时/首字/工具/Token/错误码，不含原文）：内存环形 + logs/chat_turns.jsonl
   chat/intake.py            截图摄入：base64 校验、临时文件即删、本地 OCR、截断与字段提示
   ocr.py                    本地截图 OCR（调用 tools/ocr.swift）
   snapshot.py               数据契约 snapshot.json 的构建与校验（含 advice / ranking）
@@ -247,7 +252,7 @@ apps/web/template.html      单文件网页模板（浅/深色，移动端自适
 apps/miniprogram/           微信小程序原生工程（WXML/WXSS/JS；config.js 配 chatApiBase、utils/chat.js 为纯函数 SSE/UTF-8 解析）
 docs/00-PROPOSAL.md         方案与分期（v3，已锁定决策）
 docs/02-WEALTH-SOURCES.md   银行理财公开数据源实测 + 两种 Agent 协作模式
-docs/03-CHAT-AGENT.md       P1「问一问」：use case、delivery checklist、wire protocol、运行、测试、限制
+docs/03-CHAT-AGENT.md       P1「问一问」：use case、delivery checklist、wire protocol、心跳与观测、运行、测试、限制
 docs/design/                设计图与 UX mock（架构+数据流 svg/png、用户流程 svg/png、chat-ux-mock.html + png）
 tests/                      pytest 用例（test_chat.py / test_mcp.py / test_miniprogram_chat.py + tests/js/*.test.mjs，node:test）
 ```

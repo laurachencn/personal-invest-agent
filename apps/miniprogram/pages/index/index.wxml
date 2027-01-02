@@ -220,7 +220,7 @@
   <view wx:if="{{tab == 'chat'}}">
     <view class="panel chat-panel">
       <view class="panel-title">问一问 · 本地投研 Agent</view>
-      <view class="hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 15–40 秒，请稍候。</view>
+      <view class="hint">先查本地工具再回答；只做个人研究记录，不构成投资建议。本地 7B 模型通常需 30–120 秒，请保持小程序在前台等待。</view>
 
       <view wx:if="{{chatMessages.length == 0}}" class="chat-empty">
         <view class="chat-server {{chatServerOk ? 'ok' : 'off'}}">{{chatServerStatus}}</view>

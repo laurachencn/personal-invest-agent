@@ -7,6 +7,8 @@ Endpoints (see docs/03-CHAT-AGENT.md for the full contract):
 * ``POST /api/chat``            ``{message, session_id?, stream?, attachment_text?}`` -> SSE or JSON
 * ``POST /api/screenshot``      ``{image_base64, filename?}`` -> local OCR text + field hints
 * ``DELETE /api/session/{sid}`` forget one session's in-memory history
+* ``GET  /api/metrics``         turn telemetry: summary + recent turns (``?limit=``)
+* ``GET  /metrics``             local observability dashboard (apps/web/metrics.html)
 * ``GET  /``                    serves apps/web/index.html (demo page) when present
 
 Local demo only: no auth, binds 127.0.0.1 by default. Do not expose publicly.
@@ -17,7 +19,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 from starlette.applications import Starlette
 from starlette.middleware.cors import CORSMiddleware
@@ -36,12 +38,17 @@ from .engine import (
     validate_message,
 )
 from .intake import MAX_IMAGE_BYTES, ScreenshotError, analyze_screenshot, ocr_available
+from .telemetry import Telemetry, instrument_turn
 
 log = logging.getLogger(__name__)
 
 SERVICE_NAME = "invest-agent-chat"
 LOCK_WAIT_S = 45.0
 OCR_TIMEOUT_S = 90.0
+# SSE keep-alive: iOS WeChat drops a chunked response that stays silent for
+# ~1 min, and a local 7B model can think 40-120 s after a tool call.
+HEARTBEAT_S = 5.0
+METRICS_PAGE_NAME = "metrics.html"
 SSE_HEADERS = {
     "Cache-Control": "no-cache, no-transform",
     "X-Accel-Buffering": "no",
@@ -70,6 +77,8 @@ async def health(request: Request) -> JSONResponse:
             "features": {
                 "screenshot_ocr": ocr_available(),
                 "screenshot_max_bytes": MAX_IMAGE_BYTES,
+                "sse_heartbeat_s": float(getattr(request.app.state, "heartbeat_s", HEARTBEAT_S)),
+                "metrics_endpoint": "/api/metrics",
             },
         }
     )
@@ -86,6 +95,77 @@ async def _read_json(request: Request) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001
         return None
     return body if isinstance(body, dict) else None
+
+
+async def stream_with_heartbeat(
+    events: AsyncIterator[dict[str, Any]],
+    *,
+    heartbeat_s: float = HEARTBEAT_S,
+) -> AsyncIterator[str]:
+    """Turn wire events into SSE frames, emitting ``: ping`` while silent.
+
+    SSE comments are ignored by both clients (web + mini program) but keep
+    the TCP connection busy so mobile network stacks do not drop it.
+    """
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    end = object()
+
+    async def pump() -> None:
+        try:
+            async for ev in events:
+                queue.put_nowait(ev)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            log.exception("SSE stream failed")
+            queue.put_nowait(
+                {"type": "error", "code": "upstream", "message": f"服务异常：{str(e)[:200]}"}
+            )
+        finally:
+            queue.put_nowait(end)
+
+    task = asyncio.create_task(pump())
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=heartbeat_s)
+            except TimeoutError:
+                yield ": ping\n\n"
+                continue
+            if item is end:
+                break
+            yield sse_encode(item)
+    finally:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+
+
+async def metrics(request: Request) -> JSONResponse:
+    tel: Telemetry = request.app.state.telemetry
+    try:
+        limit = int(request.query_params.get("limit") or 40)
+    except ValueError:
+        limit = 40
+    return JSONResponse(
+        {
+            "ok": True,
+            "summary": tel.summary(),
+            "records": tel.recent(limit),
+        }
+    )
+
+
+async def metrics_page(request: Request) -> Response:
+    path = request.app.state.metrics_page
+    if path and Path(path).exists():
+        return FileResponse(str(path), media_type="text/html; charset=utf-8")
+    return JSONResponse(
+        {"ok": True, "service": SERVICE_NAME, "hint": "观测页未安装（apps/web/metrics.html 缺失）；数据在 /api/metrics"}
+    )
 
 
 async def chat(request: Request) -> Response:
@@ -117,10 +197,24 @@ async def chat(request: Request) -> Response:
             status_code=503,
         )
 
+    telemetry: Telemetry = request.app.state.telemetry
+    model_name = str((engine.backend_info() or {}).get("model") or "")
+
+    def tracked() -> AsyncIterator[dict[str, Any]]:
+        return instrument_turn(
+            engine.turn(message, session_id, attachment_text=attachment),
+            telemetry=telemetry,
+            session_id=session_id,
+            message_chars=len(message or ""),
+            has_attachment=bool(attachment),
+            stream=want_stream,
+            model=model_name,
+        )
+
     if not want_stream:
         events: list[dict[str, Any]] = []
         try:
-            async for ev in engine.turn(message, session_id, attachment_text=attachment):
+            async for ev in tracked():
                 events.append(ev)
         finally:
             lock.release()
@@ -138,18 +232,16 @@ async def chat(request: Request) -> Response:
                 "session_id": final["session_id"],
                 "tools": final.get("tools") or [],
                 "meta": final.get("meta") or {},
+                "usage": final.get("usage") or {},
             }
         )
 
+    heartbeat_s = float(getattr(request.app.state, "heartbeat_s", HEARTBEAT_S))
+
     async def gen():
         try:
-            async for ev in engine.turn(message, session_id, attachment_text=attachment):
-                yield sse_encode(ev)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            log.exception("SSE stream failed")
-            yield sse_encode({"type": "error", "code": "upstream", "message": f"服务异常：{str(e)[:200]}"})
+            async for frame in stream_with_heartbeat(tracked(), heartbeat_s=heartbeat_s):
+                yield frame
         finally:
             lock.release()
 
@@ -196,6 +288,9 @@ def create_app(
     engine: ChatEngine | None = None,
     *,
     web_index: str | Path | None = None,
+    telemetry: Telemetry | None = None,
+    heartbeat_s: float = HEARTBEAT_S,
+    metrics_html: str | Path | None = None,
 ) -> Starlette:
     """Build the Starlette app. ``engine`` is injectable for tests."""
     if engine is None:
@@ -205,11 +300,16 @@ def create_app(
     if web_index is None:
         candidate = repo_root() / "apps" / "web" / "index.html"
         web_index = candidate if candidate.exists() else None
+    if metrics_html is None:
+        candidate = repo_root() / "apps" / "web" / METRICS_PAGE_NAME
+        metrics_html = candidate if candidate.exists() else None
 
     routes = [
         Route("/", index_page, methods=["GET"]),
+        Route("/metrics", metrics_page, methods=["GET"]),
         Route("/api/health", health, methods=["GET"]),
         Route("/api/suggestions", suggestions, methods=["GET"]),
+        Route("/api/metrics", metrics, methods=["GET"]),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/screenshot", screenshot, methods=["POST"]),
         Route("/api/session/{session_id}", session_reset, methods=["DELETE"]),
@@ -219,6 +319,9 @@ def create_app(
     app.state.turn_lock = asyncio.Lock()
     app.state.lock_wait_s = LOCK_WAIT_S
     app.state.web_index = web_index
+    app.state.metrics_page = metrics_html
+    app.state.telemetry = telemetry or Telemetry()
+    app.state.heartbeat_s = heartbeat_s
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -254,8 +357,12 @@ def run_server(
             MsAgentBackend(model=model, data_dir=home),
             snapshot_provider=lambda: read_snapshot_safe(home / "snapshot.json"),
         )
-    app = create_app(engine, web_index=page)
-    print(f"个人研究台 · 对话服务  http://{host}:{port}  (API: /api/health, /api/chat)")
+    telemetry = Telemetry(home / "logs" / "chat_turns.jsonl")
+    app = create_app(engine, web_index=page, telemetry=telemetry)
+    print(
+        f"个人研究台 · 对话服务  http://{host}:{port}  "
+        f"(API: /api/health, /api/chat, /api/metrics; 观测页: /metrics)"
+    )
     if host in ("0.0.0.0", "::"):
         print("注意：已绑定所有网卡，仅限可信局域网使用；本服务没有鉴权，不要暴露到公网。")
     uvicorn.run(app, host=host, port=port, log_level="warning")
