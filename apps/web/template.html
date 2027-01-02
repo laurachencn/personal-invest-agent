@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>个人研究台 · 本地投研 Demo</title>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--ink:#1f2329;--muted:#8a9099;--line:#e6e9ef;--accent:#1769e0;--accent-soft:#e8f0fd;--up:#d64545;--down:#1e9e5a;--warn:#9a6700;--warn-bg:#fff6e0;--radius:16px}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--card:#171b23;--ink:#e8ecf2;--muted:#9aa3af;--line:#262c38;--accent:#6aa5ff;--accent-soft:#1a2740;--up:#ff7a7a;--down:#43d69b;--warn:#f0b45a;--warn-bg:#2a2112}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:22px 18px 44px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.eyebrow{font-size:11px;letter-spacing:.12em;color:var(--muted);font-weight:600}
+h1{font-size:26px;margin:6px 0 6px;letter-spacing:-.01em}
+.sub{font-size:12px;color:var(--muted);line-height:1.6}
+.badge{flex:none;font-size:11px;font-weight:600;padding:6px 10px;border-radius:999px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
+.badge.warn{background:var(--warn-bg);color:var(--warn)}
+.notice{margin:16px 0 14px;font-size:12px;line-height:1.6;color:var(--muted);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 14px 13px}
+.card .k{font-size:11px;color:var(--muted);font-weight:500}
+.card .v{font-size:23px;font-weight:650;margin:6px 0 4px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.card .s{font-size:11px;color:var(--muted);line-height:1.5}
+.tabs{display:flex;gap:8px;overflow-x:auto;margin:18px 0 14px;padding-bottom:2px}
+.tabs button{flex:none;appearance:none;border:1px solid var(--line);background:var(--card);color:var(--muted);font-size:13px;font-weight:500;padding:9px 14px;border-radius:999px;cursor:pointer;font-family:inherit}
+.tabs button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.tab{display:none}
+.tab.active{display:block}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:12px}
+.panel h2{font-size:14px;margin:0 0 4px}
+.panel .hint{font-size:11px;color:var(--muted);line-height:1.6;margin-bottom:10px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.dim-row{display:flex;align-items:center;gap:8px;font-size:12px;margin:7px 0}
+.dim-row .name{width:68px;flex:none;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dim-row .track{flex:1;height:8px;border-radius:999px;background:var(--accent-soft);overflow:hidden}
+.dim-row .fill{height:100%;border-radius:999px;background:var(--accent)}
+.dim-row .val{width:78px;text-align:right;flex:none;font-variant-numeric:tabular-nums;font-weight:500}
+.target-row{margin:12px 0}
+.target-top{display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;gap:8px}
+.target-top .tag{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px}
+.tag.low{background:var(--warn-bg);color:var(--warn)}
+.tag.high{background:var(--accent-soft);color:var(--accent)}
+.tag.ok{background:var(--line);color:var(--muted)}
+.target-track{height:9px;border-radius:999px;background:var(--accent-soft);position:relative;overflow:hidden}
+.target-fill{height:100%;border-radius:999px;background:var(--accent)}
+.target-mark{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink);opacity:.55}
+.ret-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.ret-box{border:1px solid var(--line);border-radius:12px;padding:10px;text-align:center}
+.ret-box .l{font-size:11px;color:var(--muted)}
+.ret-box .n{font-size:18px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+.ret-box .c{font-size:10px;color:var(--muted);margin-top:2px}
+.up{color:var(--up)}
+.down{color:var(--down)}
+.flat{color:var(--muted)}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:12px;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;min-width:820px;font-size:12px}
+th,td{padding:9px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:var(--bg);color:var(--muted);font-weight:500;font-size:11px}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:none}
+.tname{white-space:normal;min-width:170px;line-height:1.45}
+.tcode{font-size:10px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.pill{display:inline-block;font-size:10px;padding:1px 7px;border-radius:999px;background:var(--bg);color:var(--muted);border:1px solid var(--line);white-space:nowrap}
+.pill.accent{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+.pill.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.cand-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cand-board{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+.cand-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:2px}
+.cand-head h3{font-size:15px;margin:0}
+.cand-head span{font-size:11px;color:var(--muted)}
+.cand-item{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px}
+.cand-name{font-size:13px;font-weight:600;line-height:1.4}
+.cand-meta{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.55}
+.cand-rets{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ret-chip{font-size:11px;border-radius:8px;background:var(--bg);padding:4px 7px;font-variant-numeric:tabular-nums}
+.ret-chip b{font-weight:600}
+.cand-foot{font-size:10px;color:var(--muted);margin-top:8px;line-height:1.5}
+.disc{font-size:11px;line-height:1.65;color:var(--warn);background:var(--warn-bg);border-radius:10px;padding:9px 11px;margin-bottom:12px}
+.co-row{display:flex;align-items:center;gap:10px;font-size:12px;margin:8px 0}
+.co-row .rank{width:20px;flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.co-row .co-name{width:150px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.co-row .track{flex:1;height:7px;border-radius:999px;background:var(--accent-soft);overflow:hidden}
+.co-row .fill{height:100%;background:var(--accent);border-radius:999px}
+.co-row .v{width:56px;text-align:right;flex:none;font-variant-numeric:tabular-nums;font-weight:500}
+.empty{font-size:12px;color:var(--muted);padding:6px 0;line-height:1.6}
+.src-row{padding:10px 0;border-bottom:1px solid var(--line);font-size:12px;line-height:1.6}
+.src-row:last-child{border-bottom:none}
+.src-row b{font-weight:600}
+.src-row .m{font-size:11px;color:var(--muted)}
+.notes{margin:6px 0 0;padding-left:18px;font-size:12px;line-height:1.7}
+footer{font-size:11px;color:var(--muted);line-height:1.7;margin-top:18px;text-align:center}
+.adv-card{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:var(--card)}
+.adv-head{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.adv-name{font-size:13px;font-weight:600;line-height:1.45}
+.adv-meta{font-size:11px;color:var(--muted);margin:4px 0 6px;line-height:1.6}
+.adv-card ul{margin:6px 0 8px;padding-left:16px;font-size:12px;line-height:1.7}
+.adv-sub{font-size:11px;color:var(--muted);line-height:1.6;margin:4px 0}
+.adv-alt{border-top:1px dashed var(--line);margin-top:8px;padding-top:8px}
+.rank-row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.rank-row:first-child{border-top:0}
+.rank-row > div:first-child{min-width:0;flex:1}
+.rank-name{font-size:12px;font-weight:600;line-height:1.5;overflow-wrap:anywhere}
+.rank-sub{font-size:11px;color:var(--muted);line-height:1.6;margin-top:2px}
+.rank-right{flex:none;max-width:42%;text-align:right;font-size:11px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+.rank-score{display:block;font-size:14px;font-weight:700;color:var(--accent)}
+.rank-meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+@media(max-width:860px){.cards{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:1fr}.cand-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.wrap{padding:18px 14px 36px}h1{font-size:22px}.cards{grid-template-columns:1fr 1fr;gap:9px}.card{padding:12px}.card .v{font-size:19px}.grid2{grid-template-columns:1fr}.ret-grid{grid-template-columns:repeat(2,1fr)}.co-row .co-name{width:104px}.panel{padding:14px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">LOCAL RESEARCH DESK · P0</div>
+      <h1>个人研究台</h1>
+      <div class="sub" id="metaLine"></div>
+    </div>
+    <span class="badge" id="modeBadge"></span>
+  </header>
+  <div class="notice" id="disclaimer"></div>
+
+  <section class="cards" id="heroCards"></section>
+
+  <nav class="tabs" id="tabs" aria-label="视图">
+    <button data-tab="overview" class="active">体检</button>
+    <button data-tab="candidates">R2 / R3 候选</button>
+    <button data-tab="lookthrough">穿透</button>
+    <button data-tab="advice">换仓 · 推荐</button>
+    <button data-tab="sources">口径与来源</button>
+  </nav>
+
+  <main>
+    <section id="tab-overview" class="tab active">
+      <div class="panel" id="targetsPanel">
+        <h2>目标档位缺口</h2>
+        <div class="hint" id="targetsHint"></div>
+        <div id="targets"></div>
+      </div>
+      <div class="grid3">
+        <div class="panel"><h2>按渠道</h2><div class="hint">钱放在哪里</div><div id="dimChannel"></div></div>
+        <div class="panel"><h2>按品类</h2><div class="hint">是股、债、QDII 还是理财</div><div id="dimType"></div></div>
+        <div class="panel"><h2>按风险档位</h2><div class="hint">R 档位以持仓标注为准</div><div id="dimBucket"></div></div>
+      </div>
+      <div class="panel">
+        <h2>组合加权区间收益</h2>
+        <div class="hint" id="weightedHint"></div>
+        <div class="ret-grid" id="weighted"></div>
+      </div>
+      <div class="panel" id="gapPanel">
+        <h2>缺口补位候选（规则筛选）</h2>
+        <div class="hint">仅按你设定的规则（档位 / 品类 / 阶段收益 / 申购状态）筛选并排序；不是投资建议。</div>
+        <div id="gapCandidates"></div>
+      </div>
+      <div class="panel">
+        <h2>持仓与阶段收益</h2>
+        <div class="hint" id="holdingsHint"></div>
+        <div class="table-wrap"><table id="holdingsTable"></table></div>
+        <div id="notes"></div>
+      </div>
+    </section>
+
+    <section id="tab-candidates" class="tab">
+      <div class="disc" id="candidateDisc"></div>
+      <div class="cand-grid" id="candidateBoards"></div>
+    </section>
+
+    <section id="tab-lookthrough" class="tab">
+      <div class="panel">
+        <h2>基金重仓股穿透（估算）</h2>
+        <div class="hint" id="lookHint"></div>
+        <div id="companies"></div>
+      </div>
+    </section>
+
+    <section id="tab-advice" class="tab">
+      <div class="panel" id="advicePanel">
+        <h2>我的持仓：换仓体检</h2>
+        <div class="hint" id="adviceHint"></div>
+        <div id="adviceList"></div>
+      </div>
+      <div class="panel" id="rankPanel">
+        <h2>安全系数 · 综合推荐（头部银行理财）</h2>
+        <div class="hint" id="rankHint"></div>
+        <div id="rankMeta"></div>
+        <div id="rankBoards"></div>
+      </div>
+    </section>
+
+    <section id="tab-sources" class="tab">
+      <div class="panel">
+        <h2>数据来源</h2>
+        <div id="sourcesList"></div>
+      </div>
+      <div class="panel">
+        <h2>口径与边界</h2>
+        <div id="privacy" class="hint" style="margin-bottom:0"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="footer"></footer>
+</div>
+
+<script>
+const SNAPSHOT = /*__SNAPSHOT_JSON__*/null;
+
+function el(tag, cls, text){
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  return n;
+}
+function pct(v, sign){
+  if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
+  const n = Number(v);
+  let s = n.toFixed(2) + '%';
+  if (sign && n > 0) s = '+' + s;
+  return s;
+}
+function money(v){
+  if (v === null || v === undefined) return '—';
+  return '¥' + Number(v).toLocaleString('zh-CN', {maximumFractionDigits: 0});
+}
+function retClass(v){
+  if (v === null || v === undefined) return 'flat';
+  return Number(v) > 0 ? 'up' : Number(v) < 0 ? 'down' : 'flat';
+}
+function addRet(container, label, v){
+  const chip = el('span', 'ret-chip');
+  chip.appendChild(el('span', '', label + ' '));
+  const b = el('b', retClass(v), pct(v, true));
+  chip.appendChild(b);
+  container.appendChild(chip);
+}
+function barRow(name, amountText, weight, maxWeight){
+  const row = el('div', 'dim-row');
+  row.appendChild(el('span', 'name', name));
+  const track = el('span', 'track');
+  const fill = el('span', 'fill');
+  fill.style.display = 'block';
+  fill.style.width = Math.max(2, Math.min(100, maxWeight ? (weight / maxWeight) * 100 : weight)) + '%';
+  track.appendChild(fill);
+  row.appendChild(track);
+  row.appendChild(el('span', 'val', weight.toFixed(1) + '%'));
+  return row;
+}
+
+function render(){
+  const m = SNAPSHOT.meta, p = SNAPSHOT.portfolio;
+  document.getElementById('metaLine').textContent = '数据日期 ' + (m.as_of || '—') + ' · 币种 ' + m.currency + ' · 持仓 ' + p.holding_count + ' 项';
+  const badge = document.getElementById('modeBadge');
+  badge.textContent = m.mode === 'fixture' ? '合成样例 · 非真实数据' : '本地数据 · 仅本机';
+  badge.className = 'badge' + (m.mode === 'fixture' ? ' warn' : '');
+  document.getElementById('disclaimer').textContent = m.disclaimer;
+
+  const totalCand = Object.values(SNAPSHOT.candidates.by_bucket || {}).reduce((a, b) => a + (b.eligible_count || 0), 0);
+  const gaps = (p.targets || []).filter(t => t.status === '低配').sort((a, b) => b.gap - a.gap);
+  const mainGap = gaps.length ? (gaps[0].risk_bucket + ' 低配 ' + gaps[0].gap.toFixed(1) + 'pp') : '无低配缺口';
+  const known = p.holdings.filter(h => h.data_status !== '缺数据');
+  const cov = p.weighted_returns.ret_12m ? p.weighted_returns.ret_12m.coverage_pct : 0;
+  const hero = [
+    ['总持仓', money(p.total_cny), '按当前市值 / 成本口径（用户录入）'],
+    ['主要缺口', mainGap, '目标档位 vs 当前档位'],
+    ['收益数据覆盖', cov.toFixed(0) + '%', known.length + ' / ' + p.holdings.length + ' 项已匹配数据'],
+    ['R2/R3 候选池', totalCand + ' 只', '按规则筛选，非投资建议']
+  ];
+  const heroBox = document.getElementById('heroCards');
+  heroBox.innerHTML = '';
+  hero.forEach(([k, v, s]) => {
+    const c = el('div', 'card');
+    c.appendChild(el('div', 'k', k));
+    c.appendChild(el('div', 'v', v));
+    c.appendChild(el('div', 's', s));
+    heroBox.appendChild(c);
+  });
+
+  document.getElementById('targetsHint').textContent = '黑线 = 目标，蓝条 = 当前；差距超过 2pp 标低配/超配。修改 rules YAML 里的 targets 即可重算。';
+  const targetsBox = document.getElementById('targets');
+  targetsBox.innerHTML = '';
+  if (!p.targets || !p.targets.length) {
+    targetsBox.appendChild(el('div', 'empty', '未配置目标档位（rules.targets）。'));
+  } else {
+    p.targets.forEach(t => {
+      const row = el('div', 'target-row');
+      const top = el('div', 'target-top');
+      const left = el('span');
+      left.appendChild(el('b', '', t.risk_bucket + ' '));
+      left.appendChild(el('span', 'flat', '当前 ' + t.current.toFixed(1) + '% / 目标 ' + t.target.toFixed(0) + '%（' + (t.gap > 0 ? '+' : '') + t.gap.toFixed(1) + 'pp）'));
+      top.appendChild(left);
+      const status = el('span', 'tag ' + (t.status === '低配' ? 'low' : t.status === '超配' ? 'high' : 'ok'), t.status);
+      top.appendChild(status);
+      row.appendChild(top);
+      const track = el('div', 'target-track');
+      const fill = el('div', 'target-fill');
+      fill.style.width = Math.max(0, Math.min(100, t.current)) + '%';
+      track.appendChild(fill);
+      const mark = el('div', 'target-mark');
+      mark.style.left = Math.max(0, Math.min(100, t.target)) + '%';
+      track.appendChild(mark);
+      row.appendChild(track);
+      targetsBox.appendChild(row);
+    });
+  }
+
+  function fillDim(id, list){
+    const box = document.getElementById(id);
+    box.innerHTML = '';
+    if (!list || !list.length) { box.appendChild(el('div', 'empty', '无数据')); return; }
+    const maxW = Math.max.apply(null, list.map(x => x.weight));
+    list.forEach(x => box.appendChild(barRow(x.name, x.amount_cny, x.weight, maxW)));
+  }
+  fillDim('dimChannel', p.by_channel);
+  fillDim('dimType', p.by_product_type);
+  fillDim('dimBucket', p.by_risk_bucket);
+
+  document.getElementById('weightedHint').textContent = p.notes_note + ' 覆盖 = 有该区间收益数据的持仓权重占比。';
+  const wBox = document.getElementById('weighted');
+  wBox.innerHTML = '';
+  [['ret_1m','近 1 月'],['ret_3m','近 3 月'],['ret_6m','近 6 月'],['ret_12m','近 12 月']].forEach(([k, label]) => {
+    const d = p.weighted_returns[k] || {};
+    const b = el('div', 'ret-box');
+    b.appendChild(el('div', 'l', label));
+    b.appendChild(el('div', 'n ' + retClass(d.value), pct(d.value, true)));
+    b.appendChild(el('div', 'c', '覆盖 ' + Number(d.coverage_pct || 0).toFixed(0) + '%'));
+    wBox.appendChild(b);
+  });
+
+  const gapBox = document.getElementById('gapCandidates');
+  gapBox.innerHTML = '';
+  const gc = SNAPSHOT.gap_candidates || [];
+  if (!gc.length) {
+    gapBox.appendChild(el('div', 'empty', '当前没有低配档位对应的候选（或候选池为空）。'));
+  } else {
+    gc.forEach(g => {
+      const wrap = el('div');
+      wrap.appendChild(el('div', 'hint', g.risk_bucket + ' 低配 ' + g.gap.toFixed(1) + 'pp · 以下为规则筛选候选，非投资建议'));
+      if (!g.items || !g.items.length) {
+        wrap.appendChild(el('div', 'empty', g.note || '该档位暂无符合规则的候选。'));
+        gapBox.appendChild(wrap);
+        return;
+      }
+      const tblWrap = el('div', 'table-wrap');
+      const table = el('table');
+      const thead = el('thead');
+      const hr = el('tr');
+      ['产品', '类型', '品类', '1M', '3M', '6M', '12M', '渠道 / 状态'].forEach((h, i) => hr.appendChild(el('th', i >= 3 && i <= 6 ? 'num' : '', h)));
+      thead.appendChild(hr); table.appendChild(thead);
+      const tbody = el('tbody');
+      g.items.forEach(it => {
+        const tr = el('tr');
+        const tdName = el('td', 'tname');
+        tdName.appendChild(el('div', '', it.product_name));
+        tdName.appendChild(el('div', 'tcode', it.product_code + ' · ' + it.kind));
+        tr.appendChild(tdName);
+        tr.appendChild(el('td', '', it.kind));
+        tr.appendChild(el('td', '', it.category || '—'));
+        ['ret_1m','ret_3m','ret_6m','ret_12m'].forEach(k => {
+          const td = el('td', 'num ' + retClass(it[k]), pct(it[k], true));
+          tr.appendChild(td);
+        });
+        const where = el('td', 'tname');
+        where.appendChild(el('div', '', it.where || '—'));
+        where.appendChild(el('div', 'tcode', (it.purchase_status || '') + (it.risk_note ? ' · ' + it.risk_note : '')));
+        tr.appendChild(where);
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody); tblWrap.appendChild(table); wrap.appendChild(tblWrap);
+      gapBox.appendChild(wrap);
+    });
+  }
+
+  document.getElementById('holdingsHint').textContent = '阶段收益为公开数据（或合成样例）的区间收益 %；正红负绿；"—" = 缺数据。';
+  const table = document.getElementById('holdingsTable');
+  table.innerHTML = '';
+  const hthead = el('thead'), htr = el('tr');
+  ['产品 / 代码', '渠道', '品类', '档位', '金额', '占比', '1M', '3M', '6M', '12M', '状态'].forEach((h, i) => htr.appendChild(el('th', (i >= 4 && i <= 9) ? 'num' : '', h)));
+  hthead.appendChild(htr); table.appendChild(hthead);
+  const htbody = el('tbody');
+  p.holdings.forEach(h => {
+    const tr = el('tr');
+    const name = el('td', 'tname');
+    name.appendChild(el('div', '', h.product_name));
+    name.appendChild(el('div', 'tcode', h.product_code + ' · ' + h.data_status));
+    tr.appendChild(name);
+    tr.appendChild(el('td', '', h.channel));
+    tr.appendChild(el('td', '', h.product_type));
+    const b = el('td'); b.appendChild(el('span', 'pill accent', h.risk_bucket)); tr.appendChild(b);
+    tr.appendChild(el('td', 'num', money(h.amount_cny)));
+    tr.appendChild(el('td', 'num', h.weight.toFixed(1) + '%'));
+    ['ret_1m','ret_3m','ret_6m','ret_12m'].forEach(k => tr.appendChild(el('td', 'num ' + retClass(h[k]), pct(h[k], true))));
+    tr.appendChild(el('td', '', h.purchase_status || '—'));
+    htbody.appendChild(tr);
+  });
+  table.appendChild(htbody);
+
+  const notesBox = document.getElementById('notes');
+  notesBox.innerHTML = '';
+  if (p.notes && p.notes.length) {
+    const ul = el('ul', 'notes');
+    p.notes.forEach(n => ul.appendChild(el('li', '', n)));
+    notesBox.appendChild(ul);
+  }
+
+  document.getElementById('candidateDisc').textContent = SNAPSHOT.candidates.note + ' ' + SNAPSHOT.candidates.disclaimer;
+  const cbox = document.getElementById('candidateBoards');
+  cbox.innerHTML = '';
+  Object.entries(SNAPSHOT.candidates.by_bucket || {}).forEach(([bucket, data]) => {
+    const board = el('div', 'cand-board');
+    const head = el('div', 'cand-head');
+    const h3 = el('h3', '', bucket + (bucket === 'R2' ? ' · 中低风险参考档' : bucket === 'R3' ? ' · 中风险参考档' : ''));
+    head.appendChild(h3);
+    head.appendChild(el('span', '', '符合规则 ' + data.eligible_count + ' 只 · 按 ' + data.rank_by + ' 排序'));
+    board.appendChild(head);
+    board.appendChild(el('div', 'hint', '展示前 ' + data.items.length + ' 只；品类与阶段收益见下，来源见每张卡片脚注。'));
+    if (!data.items.length) board.appendChild(el('div', 'empty', '该档位暂无符合规则的候选。'));
+    data.items.forEach(it => {
+      const card = el('div', 'cand-item');
+      card.appendChild(el('div', 'cand-name', it.product_name));
+      card.appendChild(el('div', 'cand-meta', it.product_code + ' · ' + it.kind + ' · ' + (it.category || '') + (it.product_type ? '（' + it.product_type + '）' : '')));
+      const rets = el('div', 'cand-rets');
+      [['近1月', 'ret_1m'], ['近3月', 'ret_3m'], ['近6月', 'ret_6m'], ['近12月', 'ret_12m']].forEach(([label, k]) => addRet(rets, label, it[k]));
+      card.appendChild(rets);
+      const foot = el('div', 'cand-foot');
+      foot.appendChild(el('div', '', (it.where || '') + ' · ' + (it.purchase_status || '状态未知')));
+      foot.appendChild(el('div', '', (it.risk_note || '') + (it.benchmark ? ' · 业绩基准 ' + it.benchmark : '')));
+      foot.appendChild(el('div', '', '来源：' + (it.source || '—') + ' · 数据日期 ' + (it.as_of || '—')));
+      card.appendChild(foot);
+      board.appendChild(card);
+    });
+    cbox.appendChild(board);
+  });
+
+  // ---------- 换仓体检 ----------
+  const adv = SNAPSHOT.advice || { items: [], skipped: [], note: '' };
+  const actionClass = a => a === 'switch_candidate' ? 'pill warn' : (a === 'hold' ? 'pill accent' : 'pill');
+  document.getElementById('adviceHint').textContent =
+    '动作只有：持有 / 观察 / 换仓候选 / 锁定期 / 到期再配置 / 数据不足。同风险 + 同期限档 + 同币种比较，按你的规则自动判断，不是买卖指令。' + (adv.note ? ' ' + adv.note : '');
+  const advBox = document.getElementById('adviceList');
+  advBox.innerHTML = '';
+  if (!adv.items || !adv.items.length) {
+    advBox.appendChild(el('div', 'empty', adv.note || '暂无换仓建议：在 holdings.csv 增加 held_days 列（已持有天数）后重新 build。'));
+  } else {
+    adv.items.forEach(it => {
+      const pr = it.product, ps = it.peer_stats || {};
+      const card = el('div', 'adv-card');
+      const head = el('div', 'adv-head');
+      head.appendChild(el('div', 'adv-name', pr.product_name + '（' + pr.product_code + '）'));
+      head.appendChild(el('span', actionClass(it.action), it.action_label));
+      card.appendChild(head);
+      const h = it.holding || {};
+      card.appendChild(el('div', 'adv-meta',
+        '已持有 ' + it.held_days + ' 天 · ' + pr.risk_level + ' · ' + (pr.product_type || '类型未知') + ' · 期限 ' + (pr.term || '—') +
+        ' · ' + (h.channel || pr.channel || '—') + (h.amount_cny ? ' · 金额 ' + money(h.amount_cny) : '') + ' · as_of ' + it.as_of));
+      const ul = el('ul');
+      (it.reasons || []).forEach(r => ul.appendChild(el('li', '', r)));
+      card.appendChild(ul);
+      if (ps.percentile !== null && ps.percentile !== undefined) {
+        card.appendChild(el('div', 'adv-sub', '同类同期限对比：样本 ' + ps.peer_count + ' 只 · 近1年收益分位 ' + ps.percentile + '% · 中位数 ' + (ps.peer_median === null ? '—' : ps.peer_median + '%')));
+      } else if (ps.peer_count !== undefined) {
+        card.appendChild(el('div', 'adv-sub', '同类同期限对比：样本 ' + ps.peer_count + ' 只 · 分位数据不足'));
+      }
+      (it.notes || []).forEach(n => card.appendChild(el('div', 'adv-sub', '提示：' + n)));
+      const alts = it.alternatives || [];
+      if (alts.length) {
+        const alt = el('div', 'adv-alt');
+        alt.appendChild(el('div', 'adv-sub', '同组优选替代（按你的规则列出，不是买入指令）：'));
+        alts.forEach(a => {
+          const fees = [];
+          if (a.management_fee !== null && a.management_fee !== undefined) fees.push('管理' + a.management_fee + '%');
+          if (a.sales_fee !== null && a.sales_fee !== undefined) fees.push('销售' + a.sales_fee + '%');
+          if (a.redemption_fee !== null && a.redemption_fee !== undefined) fees.push('赎回' + a.redemption_fee + '%');
+          const row = el('div', 'rank-row');
+          const left = el('div');
+          left.appendChild(el('div', 'rank-name', (a.short_name || a.product_name) + '（' + a.product_code + '）'));
+          left.appendChild(el('div', 'rank-sub', a.risk_level + ' · ' + a.tenor_group + ' · ' + (a.purchase_status || '') + ' · 1M ' + pct(a.ret_1m, true) + ' / 3M ' + pct(a.ret_3m, true) + ' / 6M ' + pct(a.ret_6m, true) + ' / 12M ' + pct(a.ret_12m, true)));
+          if (fees.length) left.appendChild(el('div', 'rank-sub', fees.join(' · ')));
+          row.appendChild(left);
+          row.appendChild(el('div', 'rank-right', (a.product_name || '')));
+          alt.appendChild(row);
+        });
+        card.appendChild(alt);
+      }
+      card.appendChild(el('div', 'adv-sub', it.disclaimer || ''));
+      advBox.appendChild(card);
+    });
+    (adv.skipped || []).forEach(s => {
+      advBox.appendChild(el('div', 'empty', '未生成建议：' + (s.product_name || s.product_code) + ' — ' + s.reason));
+    });
+  }
+
+  // ---------- 安全系数 · 综合推荐 ----------
+  const rk = SNAPSHOT.ranking;
+  const rankHint = document.getElementById('rankHint');
+  const rankMeta = document.getElementById('rankMeta');
+  const rankBoards = document.getElementById('rankBoards');
+  rankMeta.innerHTML = ''; rankBoards.innerHTML = '';
+  if (!rk) {
+    rankHint.textContent = '真实货架排名需要 live 模式，并先运行 refresh-wealth（兴银理财官网 / 浦发代销 / 兴业代销 / 中银理财官网）；当前快照没有货架数据。';
+    rankBoards.appendChild(el('div', 'empty', '合成样例 demo 不生成排名；运行 build --mode live 后会显示各渠道安全系数与综合推荐。'));
+  } else {
+    rankHint.textContent = '安全系数 = 档位基础分 + 发行机构层级 + 产品类型 + 期限流动性（个人规则，不是官方评级）。同期并列时参考近1年收益分位。' +
+      ' 渠道在售：' + Object.entries(rk.channels || {}).map(([k, v]) => k + ' ' + v.in_sale + '（R2 ' + v.R2 + ' / R3 ' + v.R3 + '）').join('；') + '。' + (rk.method && rk.method.note ? rk.method.note : '');
+    (rk.channels ? Object.entries(rk.channels) : []).forEach(([k, v]) => {
+      rankMeta.appendChild(el('span', 'pill accent', k + ' · 在售 ' + v.in_sale));
+    });
+    (rk.issuers || []).slice(0, 8).forEach(x => {
+      rankMeta.appendChild(el('span', 'pill', x.manager + ' [' + x.tier_key + '] ' + x.in_sale));
+    });
+    (rk.sections || []).forEach(sec => {
+      const wrap = el('div', 'rank-group');
+      wrap.appendChild(el('div', 'hint', sec.risk_level + ' · ' + sec.tenor + ' · ' + (sec.note || '')));
+      sec.items.forEach(it => {
+        const row = el('div', 'rank-row');
+        const left = el('div');
+        left.appendChild(el('div', 'rank-name', it.product_name + '（' + it.product_code + '）'));
+        left.appendChild(el('div', 'rank-sub', it.manager + ' [' + it.tier_key + '] · ' + it.channel + ' · ' + it.tenor + (it.product_type ? ' · ' + it.product_type : '') + ' · ' + (it.purchase_status || '')));
+        let rightLine = '';
+        if (it.ret_12m !== null && it.ret_12m !== undefined) rightLine = '近1年 ' + Number(it.ret_12m).toFixed(2) + '%';
+        else if (it.rate_value !== null && it.rate_value !== undefined) rightLine = '参考 ' + it.rate_value + '%（' + (it.rate_basis || '口径未标注') + '）';
+        if (it.perf_pct !== null && it.perf_pct !== undefined) rightLine += ' · 同类分位 ' + it.perf_pct + '%';
+        const right = el('div', 'rank-right');
+        right.appendChild(el('span', 'rank-score', '安全 ' + Number(it.safety).toFixed(0)));
+        right.appendChild(el('div', '', rightLine || '—'));
+        row.appendChild(left); row.appendChild(right);
+        wrap.appendChild(row);
+      });
+      rankBoards.appendChild(wrap);
+    });
+    rankBoards.appendChild(el('div', 'adv-sub', rk.disclaimer || ''));
+  }
+
+  const lk = SNAPSHOT.lookthrough || {};
+  document.getElementById('lookHint').textContent = lk.note || '';
+  const compBox = document.getElementById('companies');
+  compBox.innerHTML = '';
+  if (!lk.top_companies || !lk.top_companies.length) {
+    compBox.appendChild(el('div', 'empty', '暂无穿透数据（P0 默认使用合成样例；实时穿透请运行 build --live-lookthrough）。'));
+  } else {
+    if (lk.report_periods && lk.report_periods.length) {
+      compBox.appendChild(el('div', 'hint', '报告期：' + lk.report_periods.join('、') + ' · 贡献 = 持仓权重 × 基金重仓股权重，估算值'));
+    }
+    const maxC = Math.max.apply(null, lk.top_companies.map(c => c.contribution_pct));
+    lk.top_companies.forEach((c, i) => {
+      const row = el('div', 'co-row');
+      row.appendChild(el('span', 'rank', i + 1));
+      row.appendChild(el('span', 'co-name', c.stock_name + (c.stock_code ? ' · ' + c.stock_code : '')));
+      const track = el('span', 'track');
+      const fill = el('span', 'fill');
+      fill.style.display = 'block';
+      fill.style.width = Math.max(3, (c.contribution_pct / maxC) * 100) + '%';
+      track.appendChild(fill); row.appendChild(track);
+      row.appendChild(el('span', 'v', c.contribution_pct.toFixed(2) + '%'));
+      compBox.appendChild(row);
+    });
+    if (lk.skipped && lk.skipped.length) {
+      compBox.appendChild(el('div', 'empty', '未取到披露持仓而跳过的基金：' + lk.skipped.map(s => s.product_name || s.product_code).join('、')));
+    }
+  }
+
+  const src = document.getElementById('sourcesList');
+  src.innerHTML = '';
+  (SNAPSHOT.data_sources || []).forEach(s => {
+    const r = el('div', 'src-row');
+    r.appendChild(el('b', '', s.name));
+    r.appendChild(el('div', 'm', '来源：' + s.source + ' · 数据日期 ' + (s.as_of || '—') + (s.note ? ' · ' + s.note : '')));
+    src.appendChild(r);
+  });
+  const lkDates = (lk.report_periods || []).join('、') || '—';
+  document.getElementById('privacy').innerHTML = '';
+  const priv = document.getElementById('privacy');
+  [
+    '本页为本地静态 Demo：数据由 Python 端计算后写入快照，网页只负责展示；不连接任何交易或下单接口。',
+    '阶段收益为区间历史收益，不代表未来；组合加权收益按当前持仓权重对已知数据加权，不是实际账户收益。',
+    'R 档位：持仓与银行理财以你录入的 R 级为准；公募基金候选的 R2/R3 为「品类 → 档位」参考映射，不是渠道官方评级。',
+    '银行理财货架：兴银理财官网、浦发银行官网、兴业银行官网的公开页面/公开 JSON 低频读取（本地缓存）；不抓取支付宝/银行 App、不绕过中国理财网签名与验证码；其余渠道用你导入的 CSV 或截图。',
+    '穿透数据：报告期 ' + lkDates + '；基金披露持仓有滞后，穿透为估算。',
+    '仓库 Demo 使用合成样例（页面顶部有标记）；真实持仓与真实数据只放在本机 local/，不会进仓库。'
+  ].forEach(t => {
+    const d = el('div', 'src-row', t);
+    priv.appendChild(d);
+  });
+  document.getElementById('footer').textContent = SNAPSHOT.meta.disclaimer + ' · schema ' + SNAPSHOT.meta.schema_version + ' · 生成于 ' + SNAPSHOT.meta.generated_at;
+}
+
+document.querySelectorAll('#tabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    const target = document.getElementById('tab-' + btn.dataset.tab);
+    if (target) target.classList.add('active');
+  });
+});
+
+if (SNAPSHOT) render();
+</script>
+</body>
+</html>

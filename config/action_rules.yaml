@@ -1,0 +1,40 @@
+# 换仓/持有建议规则（P0.5）。仅用于个人研究规则筛选，不构成投资建议。
+# 阈值单位：百分数点（pp），例如 0.30 表示 0.30 个百分点（3M 累计收益差）。
+lookback_windows:
+  - ret_3m
+  - ret_6m
+  - ret_1m
+  - ret_12m
+
+percentile_metric: ret_12m
+switch_metric: ret_3m
+
+min_peer_sample: 5
+shortlist_size: 12
+
+# 同类同期限中，近1年收益分位 <= 30% 且低于中位数 >= 0.30pp，视为"落后"
+underperform_percentile: 30
+underperform_gap_pct: 0.30
+
+# 优选替代品需在当前产品之上再高出 >= 0.40pp（按 switch_metric）
+switch_gap_pct: 0.40
+
+# 持有不足 7 天不建议换仓（短期赎回费通常较高）
+min_held_days_to_switch: 7
+
+# 封闭/定开产品到期前多少天提示"到期再配置"
+maturity_watch_days: 90
+
+# 期限分档（按产品期限或最短持有天数）
+tenor_groups:
+  - { name: "每日开放", max_days: 1 }
+  - { name: "7天内", max_days: 7 }
+  - { name: "8-30天", max_days: 30 }
+  - { name: "31-90天", max_days: 90 }
+  - { name: "91-180天", max_days: 180 }
+  - { name: "181-365天", max_days: 365 }
+  - { name: "1年以上", max_days: 100000 }
+
+disclaimer: >-
+  以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令；理财产品过往业绩不代表未来表现，
+  净值型产品可能亏损；费率、开放日与申购状态以发行机构/代销渠道最新公告为准。

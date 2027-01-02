@@ -1,0 +1,9 @@
+{
+  "description": "本地演示项目，仅用于开发调试，不参与索引",
+  "rules": [
+    {
+      "action": "disallow",
+      "page": "*"
+    }
+  ]
+}
