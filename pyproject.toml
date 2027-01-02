@@ -1,6 +1,6 @@
 [project]
 name = "personal-invest-agent"
-version = "0.5.2"
+version = "0.5.3"
 description = "Personal local investment research agent: portfolio x-ray, R2/R3 product shelf and returns, gap candidates. Local-only, not investment advice."
 readme = "README.md"
 license = { text = "MIT" }

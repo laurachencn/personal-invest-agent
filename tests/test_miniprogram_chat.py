@@ -33,27 +33,31 @@ def test_miniprogram_chat_tab_wiring():
     js = (MP / "pages" / "index" / "index.js").read_text(encoding="utf-8")
     wxss = (MP / "pages" / "index" / "index.wxss").read_text(encoding="utf-8")
 
-    # tab button + chat panel
-    assert 'data-tab="chat"' in wxml and "问一问" in wxml
+    # chat panel + standalone floating entry (not buried in the tab list)
+    assert "问一问" in wxml and "chat-fab" in wxml
+    assert 'data-tab="chat"' not in wxml
+    assert "openChat" in wxml and re.search(r"^\s+openChat\(", js, re.M)
     assert "tab == 'chat'" in wxml
     assert "chatMessages" in wxml and "chatInput" in wxml
 
     # every handler bound in the chat markup exists on the Page
     handlers = ["onChatInput", "onSuggestionTap", "sendChat", "clearChat", "chooseScreenshot", "removeChatAttach"]
     for h in handlers:
-        assert re.search(rf'bind(?:tap|input|confirm)="{h}"', wxml), f"wxml missing handler {h}"
+        assert re.search(rf'(?:bind|catch)(?:tap|input|confirm)="{h}"', wxml), f"wxml missing handler {h}"
         assert re.search(rf"^\s+{h}\(", js, re.M), f"index.js missing method {h}"
 
     # streaming + non-streaming fallbacks are wired
     assert "enableChunked" in js and "onChunkReceived" in js
     assert "/api/chat" in js and "/api/suggestions" in js and "/api/screenshot" in js
     utils_js = (MP / "utils" / "chat.js").read_text(encoding="utf-8")
-    assert "wx.chooseMedia" in js and "buildChatPayload" in js and "attachment_text" in utils_js
-    assert "chatAttach" in wxml
+    assert "wx.chooseMedia" in js and "buildChatPayload" in js and "attachments" in utils_js
+    assert "chatAttachments" in wxml and "chatAttachments" in js
+    assert "ocrOneFile" in js and "appendAttachments" in utils_js
+    assert "normalizeTableEvent" in utils_js and "cmp-table" in wxml
     assert "chatUtil.parseSseBuffer" in js
 
     # CSS for the new elements exists
-    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach"):
+    for cls in (".chat-panel", ".chat-list", ".msg-bubble", ".chat-input-row", ".tool-chip", ".chat-attach-btn", ".msg-attach", ".chat-fab", ".cmp-card", ".attach-strip"):
         assert cls in wxss
 
     # repo copy keeps the local default URL only (no real device IP / no secrets)

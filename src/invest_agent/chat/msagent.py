@@ -47,15 +47,21 @@ class _QueueSink:
                 )
             elif et == "tool_call_completed":
                 name = friendly_tool_name(getattr(event, "name", ""))
-                self.queue.put_nowait(
-                    {
-                        "type": "tool",
-                        "phase": "done",
-                        "name": name,
-                        "label": TOOL_LABELS.get(name, name),
-                        "ok": _tool_result_ok(getattr(event, "result", "")),
-                    }
-                )
+                raw_result = getattr(event, "result", "")
+                payload: dict[str, Any] = {
+                    "type": "tool",
+                    "phase": "done",
+                    "name": name,
+                    "label": TOOL_LABELS.get(name, name),
+                    # ms-agent also marks argument-validation failures / exceptions
+                    # via event.error with a plain-text result, so honour both.
+                    "ok": not getattr(event, "error", None) and _tool_result_ok(raw_result),
+                }
+                if payload["ok"] and name in RESULT_FORWARD_TOOLS:
+                    parsed = _tool_result_dict(raw_result)
+                    if parsed is not None:
+                        payload["result"] = parsed
+                self.queue.put_nowait(payload)
             elif et == "content_delta":
                 text = getattr(event, "text", "") or ""
                 if text:
@@ -94,11 +100,31 @@ def _parse_arguments(raw: Any) -> dict[str, Any]:
 
 
 def _tool_result_ok(result: Any) -> bool:
+    if isinstance(result, str) and result.lstrip().startswith("execute tool call error"):
+        return False
     try:
         data = json.loads(result) if isinstance(result, str) else result
     except Exception:  # noqa: BLE001
         return True
     return not (isinstance(data, dict) and "error" in data)
+
+
+# Tool results the engine turns into structured wire events (tables).
+# Kept small: only whitelisted tools have their full JSON forwarded.
+RESULT_FORWARD_TOOLS = {"compare_holdings"}
+MAX_FORWARD_RESULT_CHARS = 80_000
+
+
+def _tool_result_dict(result: Any) -> dict[str, Any] | None:
+    if isinstance(result, dict):
+        return result
+    if not isinstance(result, str) or len(result) > MAX_FORWARD_RESULT_CHARS:
+        return None
+    try:
+        data = json.loads(result)
+    except Exception:  # noqa: BLE001
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _friendly_error(exc: BaseException) -> str:

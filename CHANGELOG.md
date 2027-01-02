@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.3] - 2027-01-02
+
+### Added
+- **多图截图上传（最多 9 张）**：`POST /api/chat` 新增 `attachments: [{text}]`（兼容旧 `attachment_text`；单张 ≤1500 字、合计 ≤9000 字，超限 400）。`engine.compose_user_message` 生成 `[图 i/N]` 分块 + `[OCR 结构化字段] product_codes=a,b…；attachment_count=N`；`held_days` / `amount_cny` 仅在**所有图都给同一值**时才进全局字段，避免把某一张图的持有天数套到全部产品。`/api/health` 新增 `limits.max_attachments`、`limits.max_total_attachment_chars`、`features.multi_screenshot`、`features.native_tables`。
+- **原生阶段收益对比表**：新增 MCP 工具 `compare_holdings(products, held_days?, amount_cny?, limit=3)`（一次对比 1–8 个产品，输出 1/3/6/12 月收益、同类分位、推荐候选；**只比较用户本次提供的产品，不读取也不假设用户实际持仓**；`scope_note` 明示）。chat server 在 `tool done` 转发白名单工具结果，`chat/tables.py:build_compare_table` 生成 `{"type":"table","kind":"return_compare","id":"t1","columns":[{产品,1个月,3个月,6个月,12个月}],"groups":[…]}` SSE 事件（流式）与 `done.tables`（非流式），回复正文剥掉竖线表并收敛为 ≤320 字短结论（有表时）。金额/百分比格式化、缺失显示「—」、正红负绿、免责声明「对比仅基于你本次提供的产品，不代表你的实际持仓」。
+- **浦发代销 → 兴银官网同款份额匹配**：`data/shelf_match.py` 用 `short_name` 精确 / 去括号 / 基础名+份额字母（份额字母必须一致，不静默回退）把浦发代销代码映射到兴银官网同款份额，从而补齐 1/3/6/12 月阶段收益与同类候选；浦发页面披露的单一收益口径（`rate_value/rate_basis`）仅作脚注（「口径不同，未并入对比」）。`advise_holding` 同步支持浦发代码；未匹配同款时显式说明缺阶段收益，不编造数字。
+- **小程序**：多图选择（`wx.chooseMedia` 可多次追加、上限 9）、横向缩略图条（可移除）、逐张串行 OCR（单张失败不阻塞）、`utils/chat.js` 新增 `normalizeTableEvent` / `appendAttachments` / `attachmentsSummary` / `MAX_ATTACHMENTS`；WXML flex 行原生表格卡（`cmp-table`，窄屏压缩列宽不横向滚动）；**「问一问」从 tab 栏移出，改为右下角固定悬浮小图标**（打开后头部「收起」返回）。
+- **Web**：`<input multiple>` + 多图缩略条（可移除）、`renderChatTable` 纯 DOM 渲染 `table` 事件；**移除顶部「问一问」tab，改为右下角悬浮入口**（`#chatFab`），面板头部「收起」；390px 窄屏下表格压缩列宽自适应。
+- **小模型参数容错**：`compare_holdings` 的 `products` 改为宽松类型（`Any`）+ `_coerce_product_list`，接受字符串、逗号/顿号/换行分隔、JSON 数组串、带方括号的字符串、整数列表（7B 会把 `2301222149` 当 JSON number 传）、字典列表；MCP 工具结果被 ms-agent 参数校验拒绝时（`execute tool call error…`）不再误判为成功，前端工具 chip 显示失败。
+- 观测：`TurnRecord` 新增 `attachment_count`、`tables`；`instrument_turn` 统计 `table` 事件数。
+- 测试：全量 **180 passed**；新增 `tests/test_tables.py`（表格构建 / 逐图持有天数覆盖 / 正文收敛 / 竖线表剥离）、`tests/test_compare.py`（份额匹配、浦发代销对比、参数容错、去重）、`tests/test_chat.py` 多图与 table 事件用例；`tests/js/chat_utils.test.mjs` 14 个用例。
+
+### Fixed
+- 多图对比时 7B 曾把 3 张图的 `held_days` 全按第一张的 60 天展示 → 表格改用每张图自身 OCR 的 `held_days`（`_attachment_held_days` + `held_days_by_code`）。
+- 7B 在正文输出大段字段罗列（含 `管理费: null`）与竖线表 → 有原生表格时服务端剥表并把正文收敛为短结论。
+
 ## [0.5.2] - 2027-01-02
 
 ### Added

@@ -122,3 +122,68 @@ test('screenshotSummary formats OCR hints', () => {
   const bare = chat.screenshotSummary({ chars: 12, held_days: null, amount_cny: null, code_hint: null });
   assert.equal(bare, '识别 12 字');
 });
+
+test('buildChatPayload supports a list of attachments (multi-screenshot)', () => {
+  const body = chat.buildChatPayload('', 's4', ['第一张 OCR', { text: '  第二张 OCR  ' }, '']);
+  assert.equal(body.message, '');
+  assert.equal(body.session_id, 's4');
+  assert.equal(body.stream, true);
+  assert.deepEqual(body.attachments, [{ text: '第一张 OCR' }, { text: '第二张 OCR' }]);
+  assert.equal('attachment_text' in body, false);
+  const empty = chat.buildChatPayload('你好', 's5', []);
+  assert.equal('attachments' in empty, false);
+});
+
+test('appendAttachments caps at max and reports skipped', () => {
+  const a = { id: 'a', summary: 'A' };
+  const b = { id: 'b', summary: 'B' };
+  const c = { id: 'c', summary: 'C' };
+  let r = chat.appendAttachments([a], [b, c], 2);
+  assert.deepEqual(r.items.map(x => x.id), ['a', 'b']);
+  assert.equal(r.skipped, 1);
+  r = chat.appendAttachments([a, b], [c], 2);
+  assert.deepEqual(r.items.map(x => x.id), ['a', 'b']);
+  assert.equal(r.skipped, 1);
+  assert.equal(chat.MAX_ATTACHMENTS, 9);
+  assert.equal(chat.attachmentsSummary([a]), 'A');
+  assert.equal(chat.attachmentsSummary([a, b]), '2 张截图');
+  assert.equal(chat.attachmentsSummary([]), '');
+});
+
+test('applyChatEvent renders a normalized table event with direction classes', () => {
+  const msgs = [{ id: 'a1', role: 'assistant', content: '', tools: [], pending: true }];
+  const r = chat.applyChatEvent(msgs, 0, {
+    type: 'table',
+    id: 't1',
+    title: '阶段收益对比',
+    as_of: '2027-01-02',
+    columns: [
+      { key: 'name', label: '产品' },
+      { key: 'm1', label: '1个月' },
+      { key: 'm3', label: '3个月' }
+    ],
+    groups: [{
+      title: '稳利恒盈6号X款 9个月A（2301222149）',
+      subtitle: 'R2 · 浦发银行代销',
+      rows: [
+        { role: '图中产品', name: '稳利恒盈6号X款 9个月A', code: '2301222149', m1: '+0.13%', m3: '-0.03%', highlight: true },
+        { role: '推荐候选', name: '稳添利周盈82号A', code: '9K41082A', m1: '—', m3: '+0.75%', highlight: false }
+      ],
+      note: '',
+      footnote: ''
+    }],
+    footnote: '仅供个人研究记录'
+  });
+  const tbl = r.messages[0].tables[0];
+  assert.equal(tbl.title, '阶段收益对比');
+  assert.deepEqual(tbl.headers.map(h => h.label), ['1个月', '3个月']);
+  assert.equal(tbl.groups[0].rows[0].highlight, true);
+  assert.deepEqual(tbl.groups[0].rows[0].cells, [
+    { key: 'm1', text: '+0.13%', cls: 'up' },
+    { key: 'm3', text: '-0.03%', cls: 'down' }
+  ]);
+  assert.equal(tbl.groups[0].rows[1].cells[0].text, '—');
+  assert.equal(tbl.groups[0].rows[1].cells[0].cls, 'flat');
+  assert.equal(tbl.groups[0].rows[1].cells[1].cls, 'up');
+  assert.equal(r.status, '已生成对比表，正在整理结论…');
+});

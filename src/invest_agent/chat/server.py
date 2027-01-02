@@ -30,11 +30,14 @@ from starlette.routing import Route
 from ..config import repo_root
 from .engine import (
     MAX_ATTACHMENT_CHARS,
+    MAX_ATTACHMENTS,
+    MAX_TOTAL_ATTACHMENT_CHARS,
     ChatEngine,
     ChatInputError,
     sanitize_session_id,
     sse_encode,
     validate_attachment,
+    validate_attachments,
     validate_message,
 )
 from .intake import MAX_IMAGE_BYTES, ScreenshotError, analyze_screenshot, ocr_available
@@ -71,12 +74,16 @@ async def health(request: Request) -> JSONResponse:
             "limits": {
                 "max_message_chars": engine.max_message_chars,
                 "max_attachment_chars": MAX_ATTACHMENT_CHARS,
+                "max_attachments": MAX_ATTACHMENTS,
+                "max_total_attachment_chars": MAX_TOTAL_ATTACHMENT_CHARS,
                 "timeout_s": engine.timeout_s,
                 "history_turns": engine.store.max_turns,
             },
             "features": {
                 "screenshot_ocr": ocr_available(),
                 "screenshot_max_bytes": MAX_IMAGE_BYTES,
+                "multi_screenshot": True,
+                "native_tables": True,
                 "sse_heartbeat_s": float(getattr(request.app.state, "heartbeat_s", HEARTBEAT_S)),
                 "metrics_endpoint": "/api/metrics",
             },
@@ -175,8 +182,12 @@ async def chat(request: Request) -> Response:
         return JSONResponse({"error": "请求体必须是 JSON 对象", "code": "bad_request"}, status_code=400)
     try:
         attachment = validate_attachment(body.get("attachment_text"))
+        attachments = validate_attachments(body.get("attachments"))
+        if attachment:
+            # legacy single-attachment field: keep working alone or before the list
+            attachments = [attachment] + [a for a in attachments if a != attachment]
         raw_message = body.get("message", "")
-        if isinstance(raw_message, str) and not raw_message.strip() and attachment:
+        if isinstance(raw_message, str) and not raw_message.strip() and attachments:
             message = ""
         else:
             message = validate_message(raw_message, max_chars=engine.max_message_chars)
@@ -202,11 +213,12 @@ async def chat(request: Request) -> Response:
 
     def tracked() -> AsyncIterator[dict[str, Any]]:
         return instrument_turn(
-            engine.turn(message, session_id, attachment_text=attachment),
+            engine.turn(message, session_id, attachment_text="", attachments=attachments),
             telemetry=telemetry,
             session_id=session_id,
             message_chars=len(message or ""),
-            has_attachment=bool(attachment),
+            has_attachment=bool(attachments),
+            attachment_count=len(attachments),
             stream=want_stream,
             model=model_name,
         )
@@ -231,6 +243,7 @@ async def chat(request: Request) -> Response:
                 "reply": final["reply"],
                 "session_id": final["session_id"],
                 "tools": final.get("tools") or [],
+                "tables": final.get("tables") or [],
                 "meta": final.get("meta") or {},
                 "usage": final.get("usage") or {},
             }

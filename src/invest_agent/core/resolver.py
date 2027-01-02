@@ -156,3 +156,79 @@ def parse_intake(text: str) -> dict:
         "amount_cny": amt,
         "code_hint": code.group(1) if code else None,
     }
+
+
+_CODE_LABEL_RE = re.compile(r"(?:产品代码|份额代码|产品编码|理财代码|登记编码|代码)\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9-]{3,19})")
+_CODE_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])(9[A-Z][0-9A-Z]{4,8}|[0-9]{10})(?![A-Za-z0-9])")
+_NAME_LABEL_RE = re.compile(r"(?:产品名称|产品名|理财产品名称|名称)\s*[:：]?\s*([^\n]{4,60})")
+_NAME_HINT_RE = re.compile(r"(理财|稳利|稳添利|日开|定开|封闭式|持有期).{1,40}")
+
+
+def extract_products(text_or_texts, *, limit: int = 8) -> list[dict]:
+    """Pull product code/name references out of one or more OCR texts (dedup, ordered).
+
+    Returns ``[{"code": "...", "name": "..."}]``; either field may be empty.
+    Conservative on purpose: only labeled codes, 兴银-style codes (``9K90055W``),
+    10-digit numeric codes and labeled / 理财-like product name lines.
+    """
+    if isinstance(text_or_texts, str):
+        texts = [text_or_texts]
+    else:
+        texts = [str(t or "") for t in (text_or_texts or [])]
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def _add(code: str = "", name: str = "") -> None:
+        code = str(code or "").strip().strip("：:，,。;；")
+        name = re.sub(r"\s+", " ", str(name or "")).strip("：:，,。;；|｜ ")
+        if len(name) > 48:
+            name = name[:48]
+        # drop obvious non-product labels
+        if name and (name.endswith("收益") or name in ("产品", "理财产品", "持仓")):
+            name = ""
+        if not code and not name:
+            return
+        key = code.upper() if code else normalize_name(name)
+        if not key or key in seen:
+            return
+        seen.add(key)
+        out.append({"code": code, "name": name})
+
+    for t in texts:
+        if not t.strip():
+            continue
+        codes: list[str] = []
+        names: list[str] = []
+
+        def _push(lst: list[str], val: str) -> None:
+            if val and val not in lst:
+                lst.append(val)
+
+        # codes: labeled first, then standalone tokens
+        for m in _CODE_LABEL_RE.finditer(t):
+            _push(codes, m.group(1).strip("：:，,。;；"))
+        for m in _CODE_TOKEN_RE.finditer(t):
+            _push(codes, m.group(1))
+        # labeled names
+        for m in _NAME_LABEL_RE.finditer(t):
+            cand = re.split(r"(?:产品代码|份额代码|代码|持有|金额|收益|净值)[:：]", m.group(1))[0]
+            cand = re.sub(r"\s+", " ", cand).strip("：:，,。;；|｜ ")
+            if len(normalize_name(cand)) >= 4:
+                _push(names, cand[:48])
+        # unlabeled lines that look like a product name
+        for ln in t.splitlines():
+            ln = re.sub(r"\s+", " ", ln).strip()
+            if not (4 <= len(ln) <= 60) or not _NAME_HINT_RE.search(ln):
+                continue
+            if re.search(r"(%|年化|金额|收益|净值|风险|买入|赎回|确认|持有天数|^[\d,.\s]+$)", ln):
+                continue
+            _push(names, ln[:48])
+        if codes:
+            for idx, code in enumerate(codes):
+                _add(code=code, name=names[idx] if idx < len(names) else "")
+        else:
+            for name in names:
+                _add(name=name)
+        if len(out) >= limit:
+            break
+    return out[:limit]

@@ -9,6 +9,8 @@ from starlette.testclient import TestClient
 
 from invest_agent.chat.engine import (
     MAX_ATTACHMENT_CHARS,
+    MAX_ATTACHMENTS,
+    MAX_TOTAL_ATTACHMENT_CHARS,
     ChatEngine,
     ChatInputError,
     SessionStore,
@@ -17,6 +19,7 @@ from invest_agent.chat.engine import (
     sanitize_session_id,
     sse_encode,
     validate_attachment,
+    validate_attachments,
     validate_message,
 )
 from invest_agent.chat.server import create_app
@@ -122,8 +125,8 @@ def test_session_store_trim_and_evict():
     assert len(st2.history("a")) == 4
 
 
-async def _collect(eng, message, sid, attachment_text=""):
-    return [e async for e in eng.turn(message, sid, attachment_text=attachment_text)]
+async def _collect(eng, message, sid, attachment_text="", attachments=None):
+    return [e async for e in eng.turn(message, sid, attachment_text=attachment_text, attachments=attachments)]
 
 
 def test_engine_turn_events_and_history():
@@ -595,3 +598,233 @@ def test_metrics_dashboard_page(tmp_path):
     assert r2.status_code == 200 and r2.json()["ok"] is True and "hint" in r2.json()
     h = client.get("/api/health").json()
     assert h["features"]["sse_heartbeat_s"] > 0 and h["features"]["metrics_endpoint"] == "/api/metrics"
+
+
+# --------------------------------------------------------------------------- multi screenshot + native table
+
+COMPARE_RESULT = {
+    "as_of": "2027-01-02",
+    "groups": [
+        {
+            "query": "2301222149",
+            "matched": True,
+            "held_days_known": False,
+            "held_days": 0,
+            "product": {
+                "product_code": "2301222149",
+                "product_name": "稳利恒盈6号X款 9个月A",
+                "risk_level": "R2",
+                "term": "6-12个月",
+                "channel": "浦发银行代销",
+                "ret_1m": 0.128115,
+                "ret_3m": -0.031365,
+                "ret_6m": 0.407686,
+                "ret_12m": 1.344508,
+            },
+            "alternatives": [
+                {
+                    "short_name": "稳添利周盈82号A",
+                    "product_code": "9K41082A",
+                    "ret_1m": 0.136677,
+                    "ret_3m": 0.753918,
+                    "ret_6m": 1.254607,
+                    "ret_12m": 2.714419,
+                    "purchase_status": "开放申购",
+                }
+            ],
+            "missing": "",
+        }
+    ],
+    "disclaimer": "以上为按个人规则自动筛选的研究记录，不构成投资建议或买卖指令。",
+}
+
+
+def test_validate_attachments_limits():
+    assert validate_attachments(None) == []
+    assert validate_attachments([]) == []
+    assert validate_attachments(["  a  ", {"text": "b"}, {"text": "  "}]) == ["a", "b"]
+    with pytest.raises(ChatInputError):
+        validate_attachments("not-a-list")
+    with pytest.raises(ChatInputError):
+        validate_attachments([{"no_text": 1}])
+    with pytest.raises(ChatInputError):
+        validate_attachments(["x"] * (MAX_ATTACHMENTS + 1))
+    with pytest.raises(ChatInputError):
+        validate_attachments(["x" * (MAX_ATTACHMENT_CHARS + 1)])
+    with pytest.raises(ChatInputError):
+        validate_attachments(["x" * MAX_ATTACHMENT_CHARS] * 7)
+    assert len(validate_attachments(["x" * MAX_ATTACHMENT_CHARS] * 6)) == 6
+    assert MAX_TOTAL_ATTACHMENT_CHARS == 9000
+
+
+def test_compose_multi_attachment_message_and_hints():
+    a = "产品名称：稳利恒盈6号X款 9个月A\n产品代码：2301222149\n持有天数 60 天"
+    b = "产品名称：稳添利周盈74号G\n产品代码：2301252832"
+    msg = compose_user_message("对比一下", "", [a, b])
+    assert msg.startswith("对比一下")
+    assert "[用户上传了产品截图" in msg and "共 2 张" in msg
+    assert "[图 1/2]" in msg and "[图 2/2]" in msg
+    assert "product_codes=2301222149,2301252832" in msg
+    # only image 1 states held days -> never emit a global held_days for all
+    assert "held_days=" not in msg and "attachment_count=2" in msg
+    # all images agree -> global held_days / amount_cny are emitted
+    c = "产品名称：稳添利周盈74号G\n产品代码：2301252832\n持有天数 60 天"
+    same = compose_user_message("对比一下", "", [a, c])
+    assert "held_days=60" in same and "attachment_count=2" in same
+    one = compose_user_message("", a)
+    assert "product_code=2301222149；held_days=60" in one
+    assert "[图 1/1]" not in one and "attachment_count" not in one
+    # attachments list wins over the legacy single field
+    only = compose_user_message("q", "legacy text", [a])
+    assert "legacy text" not in only and "2301222149" in only
+
+
+def test_extract_products_from_multi_ocr():
+    from invest_agent.core.resolver import extract_products
+
+    a = "产品名称：稳利恒盈6号X款 9个月A\n产品代码：2301222149\n持有天数 60 天"
+    b = "稳添利周盈74号G\n产品代码 2301252832\n持有金额 30,000.00元"
+    ps = extract_products([a, b])
+    codes = [p["code"] for p in ps]
+    assert "2301222149" in codes and "2301252832" in codes
+    assert any("稳利恒盈6号X款" in p["name"] for p in ps)
+    assert all(p["code"] not in ("30", "30000") for p in ps)
+    assert extract_products([a, a]) == extract_products([a])
+    assert extract_products([]) == []
+    # xingyin-style code token without label
+    assert extract_products("稳添利周盈74号G 9K41074G 近1月 0.11%")[0]["code"] == "9K41074G"
+
+
+def test_engine_emits_native_table_and_strips_pipe_rows():
+    events = [
+        {"type": "tool", "phase": "start", "name": "compare_holdings", "label": "对比阶段收益"},
+        {"type": "tool", "phase": "done", "name": "compare_holdings", "ok": True, "result": COMPARE_RESULT},
+        {"type": "delta", "text": "结论：图中产品落后。\n\n| 产品 | 1个月 |\n| --- | --- |\n| A | +1.00% |\n\n建议观察。"},
+    ]
+    backend = FakeBackend(events)
+    eng = make_engine(backend)
+    evs = asyncio.run(_collect(eng, "对比", "s-tbl", attachments=["产品代码：2301222149", "产品代码：2301252832"]))
+    kinds = [e["type"] for e in evs]
+    assert "table" in kinds and kinds.index("table") < kinds.index("delta")
+    tbl = evs[kinds.index("table")]
+    assert tbl["kind"] == "return_compare" and len(tbl["groups"]) == 1
+    assert tbl["groups"][0]["rows"][0]["m1"] == "+0.13%"
+    done = evs[-1]
+    assert done["type"] == "done" and len(done["tables"]) == 1
+    assert "|" not in done["reply"] and "建议观察" in done["reply"]
+    sent = backend.calls[0]["message"]
+    assert "[图 1/2]" in sent and "product_codes=2301222149,2301252832" in sent
+
+
+def test_engine_shows_held_days_only_for_the_screenshot_that_stated_it():
+    from invest_agent.chat.engine import _attachment_held_days
+
+    atts = [
+        "产品名称：稳利恒盈6号X款 9个月A\n产品代码：2301222149\n持有天数 60 天",
+        "产品名称：稳添利周盈74号G\n产品代码：2301252832",
+    ]
+    assert _attachment_held_days(atts) == {"2301222149": 60}
+    assert _attachment_held_days(None) is None and _attachment_held_days([]) is None
+    result = json.loads(json.dumps(COMPARE_RESULT))
+    result["held_days_known"] = True
+    result["groups"][0]["held_days_known"] = True
+    result["groups"][0]["held_days"] = 60
+    g2 = json.loads(json.dumps(result["groups"][0]))
+    g2["query"] = "2301252832"
+    g2["product"]["product_code"] = "2301252832"
+    g2["product"]["product_name"] = "稳添利周盈74号G"
+    result["groups"].append(g2)
+    events = [
+        {"type": "tool", "phase": "start", "name": "compare_holdings", "label": "对比阶段收益"},
+        {"type": "tool", "phase": "done", "name": "compare_holdings", "ok": True, "result": result},
+        {"type": "delta", "text": "结论：见表格。"},
+    ]
+    evs = asyncio.run(_collect(make_engine(FakeBackend(events)), "对比", "s-hd", attachments=atts))
+    tbl = next(e for e in evs if e["type"] == "table")
+    assert "图中持有 60 天" in tbl["groups"][0]["subtitle"]
+    assert "图中持有" not in tbl["groups"][1]["subtitle"]
+    # without attachments the tool-provided held_days is still used (legacy behavior)
+    evs2 = asyncio.run(_collect(make_engine(FakeBackend(events)), "对比", "s-hd2"))
+    tbl2 = next(e for e in evs2 if e["type"] == "table")
+    assert "图中持有 60 天" in tbl2["groups"][1]["subtitle"]
+
+
+def test_msagent_tool_sink_marks_validation_errors_and_forwards_result():
+    from types import SimpleNamespace
+
+    from invest_agent.chat.msagent import _QueueSink, _tool_result_ok
+
+    assert _tool_result_ok('{"groups": []}') is True
+    assert _tool_result_ok('{"error": "x"}') is False
+    assert _tool_result_ok("execute tool call error: [invest]compare_holdings, rejected") is False
+    q = asyncio.Queue()
+    sink = _QueueSink(q)
+    # argument-validation failure: error set, non-JSON text -> ok False, no result forwarded
+    sink.emit(SimpleNamespace(type="tool_call_completed", name="invest---compare_holdings", result="execute tool call error: rejected", error="execute tool call error: rejected"))
+    ev = q.get_nowait()
+    assert ev["name"] == "compare_holdings" and ev["ok"] is False and "result" not in ev
+    # success: full JSON forwarded for the table builder
+    sink.emit(SimpleNamespace(type="tool_call_completed", name="invest---compare_holdings", result=json.dumps(COMPARE_RESULT), error=None))
+    ev = q.get_nowait()
+    assert ev["ok"] is True and isinstance(ev.get("result"), dict) and ev["result"]["groups"]
+
+
+def test_engine_table_fallback_when_reply_only_pipe_table():
+    events = [
+        {"type": "tool", "phase": "start", "name": "compare_holdings", "label": "对比阶段收益"},
+        {"type": "tool", "phase": "done", "name": "compare_holdings", "ok": True, "result": COMPARE_RESULT},
+        {"type": "delta", "text": "| 产品 | 1个月 |\n| --- | --- |\n| A | +1.00% |"},
+    ]
+    evs = asyncio.run(_collect(make_engine(FakeBackend(events)), "q", "s-fb"))
+    done = evs[-1]
+    assert done["type"] == "done"
+    assert "对比结果见下方表格" in done["reply"]
+    assert len(done["tables"]) == 1
+
+
+def test_chat_accepts_multi_attachments_and_returns_tables():
+    events = [
+        {"type": "tool", "phase": "start", "name": "compare_holdings", "label": "对比阶段收益"},
+        {"type": "tool", "phase": "done", "name": "compare_holdings", "ok": True, "result": COMPARE_RESULT},
+        {"type": "delta", "text": "结论：见表格。"},
+    ]
+    backend = FakeBackend(events)
+    client, _ = _client(make_engine(backend))
+    r = client.post(
+        "/api/chat",
+        json={"message": "", "attachments": [{"text": "产品代码：2301222149"}, {"text": "产品代码：2301252832"}], "stream": False},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["reply"] and len(data["tables"]) == 1
+    sent = backend.calls[0]["message"]
+    assert "2301222149" in sent and "2301252832" in sent
+    # streaming clients also receive the table event
+    rs = client.post("/api/chat", json={"message": "", "attachments": ["产品代码：2301222149"], "stream": True})
+    assert rs.status_code == 200
+    evs = parse_sse(rs.text)
+    assert any(e.get("type") == "table" for e in evs) and evs[-1]["type"] == "done"
+
+    r2 = client.post("/api/chat", json={"message": "q", "attachments": ["x"] * (MAX_ATTACHMENTS + 1), "stream": False})
+    assert r2.status_code == 400 and r2.json()["code"] == "bad_request"
+    r3 = client.post("/api/chat", json={"message": "q", "attachments": "oops", "stream": False})
+    assert r3.status_code == 400
+
+    backend2 = FakeBackend()
+    client2, _ = _client(make_engine(backend2))
+    r4 = client2.post(
+        "/api/chat",
+        json={"message": "q", "attachment_text": "code-A", "attachments": [{"text": "code-A"}, {"text": "code-B"}], "stream": False},
+    )
+    assert r4.status_code == 200
+    sent2 = backend2.calls[0]["message"]
+    assert sent2.count("[图 1/2]") == 1 and "code-A" in sent2 and "code-B" in sent2
+
+
+def test_health_reports_multi_and_native_tables():
+    client, _ = _client()
+    h = client.get("/api/health").json()
+    assert h["limits"]["max_attachments"] == MAX_ATTACHMENTS
+    assert h["limits"]["max_total_attachment_chars"] == MAX_TOTAL_ATTACHMENT_CHARS
+    assert h["features"]["multi_screenshot"] is True
+    assert h["features"]["native_tables"] is True

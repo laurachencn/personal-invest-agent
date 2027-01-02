@@ -113,6 +113,12 @@ function applyChatEvent(messages, assistantIndex, ev) {
     list[assistantIndex] = msg;
     return { messages: list, status: '正在生成…' };
   }
+  if (ev.type === 'table') {
+    if (!msg.tables) msg.tables = [];
+    msg.tables = msg.tables.concat([normalizeTableEvent(ev)]);
+    list[assistantIndex] = msg;
+    return { messages: list, status: '已生成对比表，正在整理结论…' };
+  }
   if (ev.type === 'done') {
     if (ev.reply) msg.content = ev.reply;
     msg.pending = false;
@@ -130,9 +136,76 @@ function applyChatEvent(messages, assistantIndex, ev) {
   return { messages: list, status: null };
 }
 
-function buildChatPayload(message, sessionId, attachmentText) {
+var MAX_ATTACHMENTS = 9;
+
+// Turn a server `table` event into a render-ready shape (cells with direction class).
+function normalizeTableEvent(ev) {
+  var allCols = (ev && ev.columns) || [];
+  var valueCols = allCols.filter(function (c) { return c.key !== 'name'; });
+  var groups = ((ev && ev.groups) || []).map(function (g) {
+    return {
+      title: g.title || '',
+      subtitle: g.subtitle || '',
+      note: g.note || '',
+      footnote: g.footnote || '',
+      rows: (g.rows || []).map(function (r) {
+        var cells = valueCols.map(function (c) {
+          var raw = r[c.key];
+          var text = (raw === null || raw === undefined || raw === '') ? '—' : String(raw);
+          var cls = 'flat';
+          if (text !== '—') {
+            var n = parseFloat(text);
+            if (!isNaN(n)) cls = n > 0 ? 'up' : (n < 0 ? 'down' : 'flat');
+          }
+          return { key: c.key, text: text, cls: cls };
+        });
+        return {
+          role: r.role || '',
+          name: r.name || '',
+          code: r.code || '',
+          highlight: !!r.highlight,
+          cells: cells
+        };
+      })
+    };
+  });
+  return {
+    id: (ev && ev.id) || '',
+    title: (ev && ev.title) || '阶段收益对比',
+    as_of: (ev && ev.as_of) || '',
+    headers: valueCols.map(function (c) { return { key: c.key, label: c.label || c.key }; }),
+    groups: groups,
+    footnote: (ev && ev.footnote) || ''
+  };
+}
+
+function appendAttachments(list, incoming, max) {
+  var cap = typeof max === 'number' ? max : MAX_ATTACHMENTS;
+  var cur = (list || []).slice();
+  var add = (incoming || []).slice();
+  var room = Math.max(0, cap - cur.length);
+  var accepted = add.slice(0, room);
+  return { items: cur.concat(accepted), skipped: Math.max(0, add.length - accepted.length) };
+}
+
+function attachmentsSummary(list) {
+  var arr = list || [];
+  if (!arr.length) return '';
+  if (arr.length === 1) return arr[0].summary || '1 张截图';
+  return arr.length + ' 张截图';
+}
+
+function buildChatPayload(message, sessionId, attachments) {
   var body = { message: message || '', session_id: sessionId, stream: true };
-  var att = typeof attachmentText === 'string' ? attachmentText.trim() : '';
+  if (Array.isArray(attachments)) {
+    var items = attachments.map(function (a) {
+      if (typeof a === 'string') return a.trim();
+      return String((a && a.text) || '').trim();
+    }).filter(function (t) { return !!t; }).map(function (t) { return { text: t }; });
+    if (items.length) body.attachments = items;
+    return body;
+  }
+  var att = typeof attachments === 'string' ? attachments.trim() : '';
   if (att) body.attachment_text = att;
   return body;
 }
@@ -160,10 +233,14 @@ function initialChatState() {
 }
 
 module.exports = {
+  MAX_ATTACHMENTS: MAX_ATTACHMENTS,
   newSessionId: newSessionId,
   createUtf8Decoder: createUtf8Decoder,
   parseSseBuffer: parseSseBuffer,
   applyChatEvent: applyChatEvent,
+  normalizeTableEvent: normalizeTableEvent,
+  appendAttachments: appendAttachments,
+  attachmentsSummary: attachmentsSummary,
   buildChatPayload: buildChatPayload,
   screenshotSummary: screenshotSummary,
   initialChatState: initialChatState

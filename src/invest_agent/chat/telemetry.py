@@ -52,6 +52,8 @@ class TurnRecord:
     stream: bool = True
     message_chars: int = 0
     has_attachment: bool = False
+    attachment_count: int = 0
+    tables: int = 0
     elapsed_ms: int = 0
     first_event_ms: int | None = None
     first_token_ms: int | None = None
@@ -231,6 +233,7 @@ async def instrument_turn(
     session_id: str,
     message_chars: int = 0,
     has_attachment: bool = False,
+    attachment_count: int = 0,
     stream: bool = True,
     model: str = "",
 ) -> AsyncIterator[dict[str, Any]]:
@@ -248,6 +251,7 @@ async def instrument_turn(
         stream=stream,
         message_chars=message_chars,
         has_attachment=has_attachment,
+        attachment_count=int(attachment_count or 0),
         model=model,
     )
     tool_started: dict[str, float] = {}
@@ -274,6 +278,8 @@ async def instrument_turn(
             elif et == "delta":
                 if rec.first_token_ms is None:
                     rec.first_token_ms = int(now_ms)
+            elif et == "table":
+                rec.tables += 1
             elif et == "done":
                 rec.status = "done"
                 rec.reply_chars = len(ev.get("reply") or "")
