@@ -458,7 +458,7 @@ query
 
 - **仓库名（建议）**：`personal-invest-agent`（GitHub: `laurachencn/personal-invest-agent`），独立新 repo，不碰 personal-os。
 - **首个 PR**：仅放本提案 + demo 占位；代码按 phase 分 PR；不直接推 main。
-- **仓库卫生**：真实 AppID 用 `touristappid`；无真实持仓；`.env` 不入库；本地 pre-commit 做脱敏词检查（词表不进仓库）；CI 做 secret scan。
+- **仓库卫生**：真实 AppID 用 `touristappid`；无真实持仓；`.env` 不入库；本地 pre-commit 做脱敏词检查（词表不进仓库）；CI 跑仓库卫生测试（禁止真实 AppID / 密钥字面量）+ GitHub secret scanning。
 
 ```
 personal-invest-agent/
@@ -588,5 +588,5 @@ personal-invest-agent/
 2. 中银理财：接口行只给代码/名称/风险/起购/详情链接 → 币种按名称 + 接口过滤回填（美元/港币等非人民币 206 条不进入 CNY 排名）；产品类型用接口 `productTypeName` 过滤回填 1,484/2,197；期限由名称解析 2,005/2,197；无收益。
 3. 兴业代销发行机构回填：用兴银/浦发/中银货架做基础名精确匹配 + 名称前缀（≥3 只、≥90% 同机构）推断 → 978/1,686（58.0%）；未命中保留 U 档。回填只在排名时执行并在 `method.cib_manager_stats` 记录，原始 CSV 不变。
 4. 安全系数与「综合推荐」仍为个人规则（档位 + 机构层级 + 类型 + 期限流动性，并列按兴银近1年分位），非官方评级、不构成投资建议。中银 S 档固收产品（R2：84+6+2=92）进入 R2 各期限档前列；中银 R3 混合类按混合 −6 扣分后为 72–78，不会被高估。
-5. 交付形态：Web 单文件页 + 小程序（已上传体验版 0.3.0 至用户 AppID `wx2d6a751e3b5999e0`，分享版用合成持仓 + 真实四渠道排名，`local/mp_share`；体验成员上限 15）。
+5. 交付形态：Web 单文件页 + 小程序（已上传体验版 0.3.0 至用户自有 AppID，真实 AppID 仅保存在本地未入库的 `local/` 工程配置中，仓库统一用 `touristappid` 占位；分享版用合成持仓 + 真实四渠道排名，`local/mp_share`；体验成员上限 15）。
 6. 未做：招行代销（接口有前端签名 PII 校验流程）、中国理财网（请求加密 + 点选验证码）继续不绕过；CI workflow 推送受限于 `gh` token 缺 `workflow` scope 且本机 github.com 网络超时，待用户授权后补推。

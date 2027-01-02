@@ -239,7 +239,7 @@ cp local/snapshot.json local/live_demo/snapshot.json
 
 ### 6.2 Demo B · 微信小程序
 
-1. 微信开发者工具 → 导入 `apps/miniprogram`（`touristappid` 游客模式）。
+1. 微信开发者工具 → 导入 `apps/miniprogram`（`touristappid` 游客模式）。真机联调改用 `local/mp_live`（已 gitignore，真实 AppID 只写在那里）；仓库内 `project.config.json` 保持 `touristappid`，勿把真实 AppID 提交回来（CI 的仓库卫生测试会拦）。
 2. 顶部 tab 横滑到第 6 个「问一问」。
 3. 模拟器：详情 → 本地设置 → 勾「不校验合法域名…」；`config.js` 里 `chatApiBase` 默认 `http://127.0.0.1:8787`（模拟器可用）。
 4. 真机预览：手机与 Mac 同一 Wi-Fi，`config.js` 改成 `http://<Mac 局域网 IP>:8787`，服务用 `invest-agent chat-server --host 0.0.0.0` 启动（页面会提示该模式无鉴权、仅可信网络）。
