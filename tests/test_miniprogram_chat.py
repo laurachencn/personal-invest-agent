@@ -1,6 +1,7 @@
 """Mini-program chat tab: JS helper tests (via node) + static wiring checks."""
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -58,7 +59,10 @@ def test_miniprogram_chat_tab_wiring():
     # repo copy keeps the local default URL only (no real device IP / no secrets)
     cfg = (MP / "config.js").read_text(encoding="utf-8")
     assert "http://127.0.0.1:8787" in cfg
-    assert "\n  appid" not in cfg and "wx2d6a" not in cfg
+    assert "\n  appid" not in cfg and not re.search(r"wx[0-9a-f]{16}", cfg)
+    # project.config.json ships only the tourist placeholder; real AppIDs stay in local/
+    project_cfg = json.loads((MP / "project.config.json").read_text(encoding="utf-8"))
+    assert project_cfg["appid"] == "touristappid"
 
 
 def test_miniprogram_js_syntax():

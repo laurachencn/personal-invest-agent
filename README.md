@@ -58,6 +58,7 @@ open apps/web/index.html
 ### 微信小程序 demo
 
 1. 微信开发者工具 → 导入项目 → 选择 `apps/miniprogram`（AppID 已配置为 `touristappid` 游客模式）。
+   - 需要真实 AppID（预览/真机联调）时，用 `local/mp_live`（已 gitignore，真实 AppID 只写在这里）；不要用真实 AppID 直接打开 `apps/miniprogram`，开发者工具会把 AppID 回写进 `project.config.json`，提交前请确认它仍是 `touristappid`（CI 的 `tests/test_repo_hygiene.py` 会拦）。
 2. 已执行 `invest-agent demo` 后会生成 `apps/miniprogram/data/snapshot.js`，直接预览即可。
 3. 六个 tab：体检 / R2·R3 候选 / 穿透 / 换仓·推荐 / **问一问** / 口径与来源（顶部 tab 可左右滑动）。
 4. 「问一问」需先启动 `invest-agent chat-server`；模拟器在 详情 → 本地设置 勾「不校验合法域名…」（服务地址见 `apps/miniprogram/config.js`，默认 `http://127.0.0.1:8787`）。真机预览：手机与 Mac 同一 Wi-Fi，把 `config.js` 的 `chatApiBase` 改为 `http://<Mac 局域网 IP>:8787`，并用 `invest-agent chat-server --host 0.0.0.0` 启动。
