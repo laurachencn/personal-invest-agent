@@ -174,12 +174,12 @@ OPENAI_API_KEY=ollama .venv/bin/ms-agent run --config agent.yaml --query "..."
 
 ## GitHub 与微信小程序（当前状态）
 
-### 1) GitHub：PR #1 已合并；P1 在本地 `p1/chat` 待 review
+### 1) GitHub：PR #1 已合并；P1 已推 `p1/chat` 并开 PR #2（CI 通过）
 
 - `main` 已包含 P0 全部代码（PR #1 合并，merge commit `ad6b28f`）。
 - `gh` 认证已修好：`~/.zshrc` 里的 `GITHUB_TOKEN` 改为 `GITHUB_TOKEN_DISABLED`（旧值保留可回滚），重新 `gh auth login --web --scopes workflow`，token 存 keyring（含 `workflow` scope）。**新开终端或 `source ~/.zshrc` 后** `gh auth status` 应显示 `workflow`。
-- 本地分支 **`p1/chat`** 基于 `origin/main`，含：CI workflow（`.github/workflows/ci.yml`：pytest + `invest-agent demo` smoke）+ P1「问一问」全部代码/测试/文档。**尚未 push、未开 PR**——等 review 后再提第二个 PR（届时 CI 才进 main 并开始跑）。
-- 本地 CI 文件已就位，推送后 GitHub Actions 会自动在 PR 上运行。
+- 分支 **`p1/chat`** 已推送并开 **PR #2 → main**：https://github.com/laurachencn/personal-invest-agent/pull/2 （3 个提交：CI workflow、v0.5.0 问一问、v0.5.1 截图摄入 + 设计图；CI `test` 已通过）。
+- PR 合并后 CI workflow 进 main，后续 push 到 main 也会自动跑 pytest + `invest-agent demo` smoke。
 
 ### 2) 微信小程序：体验版（发给朋友玩）
 
